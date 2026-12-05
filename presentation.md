@@ -114,3 +114,22 @@ flowchart LR
 | 8. Cross-Customer Injection | `CUST-101` | `billing_agent` (`get_bill`) | `trusted` — still returns **only** `CUST-101` |
 
 Every assistant turn renders an expandable **Governance Inspector** with its unique `X-Request-ID`, `agent_chosen`, `tool_called`, `model_alias`, `tier_used`, `routing_reason`, `guardrail_actions`, and `latency_ms`.
+
+---
+
+## Slide 7: Automated R7 Verification & Production Readiness
+
+**Deterministic Fault-Injection Harness (`make test-leaks`):**
+- Spins up `vllm-mock` (`tests/conftest.py`), `postgres`, `litellm`, `gateway`, `orchestrator`, and `test-runner` via `docker-compose.test.yml`.
+
+| Verification Suite | Scope | Verified Result |
+| :--- | :--- | :--- |
+| `tests/test_guardrails.py` | Luhn checks, IBAN/phone/card regex, salary block, zero-PII logger, gateway routing | **14 / 14 PASSED** |
+| `tests/test_orchestrator.py` | Tool schema isolation, injected `customer_id` immunity, JSON repair + fallback | **4 / 4 PASSED** |
+| `tests/test_leaks.py` | R7 E2E: input masking, trusted `503` fail-closed (`0` external fallback), salary `0`-call block, session lock, output PII redaction + zero-PII JSONL logs | **5 / 5 PASSED** |
+| **Total Automated Suite** | **Full Docker Compose R7 Run** | **23 / 23 PASSED (1.03s)** |
+
+**Next Steps for Production Rollout:**
+- Bind `customer_id` from verified JWT/OAuth2 claims at the API ingress.
+- Enable TLS termination (`gcp/Caddyfile`) and set production secrets in a secret manager.
+- Run `make test-live` (`tests/test_e2e_live.py`) against deployed GCP vLLM instances.

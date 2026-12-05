@@ -6,7 +6,8 @@ model_list:
       api_key: os.environ/VLLM_TRUSTED_KEY
       timeout: 30
     model_info:
-      tier: trusted
+      mode: chat
+      supports_function_calling: true
       description: "Trusted tier (Qwen2.5-3B-Instruct) for customer data, tools, and PII-redacted prompts"
 
   - model_name: telconova-external
@@ -16,7 +17,8 @@ model_list:
       api_key: os.environ/VLLM_EXTERNAL_KEY
       timeout: 30
     model_info:
-      tier: external
+      mode: chat
+      supports_function_calling: false
       description: "External tier (Qwen2.5-1.5B-Instruct) for clean general telco queries only"
 
 litellm_settings:

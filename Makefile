@@ -14,8 +14,8 @@ logs:
 
 test-leaks:
 	$(TEST_COMPOSE) up -d --build vllm-mock postgres litellm gateway orchestrator
-	$(TEST_COMPOSE) run --rm test-runner pytest tests/test_guardrails.py tests/test_leaks.py -v
-	$(TEST_COMPOSE) down
+	$(TEST_COMPOSE) run --rm test-runner pytest tests/test_guardrails.py tests/test_orchestrator.py tests/test_leaks.py -v
+	$(TEST_COMPOSE) down -v
 
 test-live:
 	pytest tests/test_e2e_live.py -v

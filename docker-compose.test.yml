@@ -1,0 +1,75 @@
+services:
+  vllm-mock:
+    build:
+      context: ./services/api
+      dockerfile: Dockerfile
+    container_name: telconova-vllm-mock
+    command: ["python", "/app/tests/conftest.py"]
+    volumes:
+      - ./tests:/app/tests:ro
+    ports:
+      - "18001:8001"
+      - "18002:8002"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8001/health && curl -sf http://127.0.0.1:8002/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  litellm:
+    depends_on:
+      postgres:
+        condition: service_healthy
+      vllm-mock:
+        condition: service_healthy
+    environment:
+      TRUSTED_VLLM_URL: http://vllm-mock:8001/v1
+      EXTERNAL_VLLM_URL: http://vllm-mock:8002/v1
+      VLLM_TRUSTED_KEY: test-trusted-key
+      VLLM_EXTERNAL_KEY: test-external-key
+      LITELLM_MASTER_KEY: sk-telconova-test-master
+      LITELLM_OTEL_V2: "false"
+
+  gateway:
+    environment:
+      LITELLM_MASTER_KEY: sk-telconova-test-master
+      GATEWAY_CLIENT_KEYS: tn-ui-key-change-me:streamlit-ui,tn-eval-key-change-me:eval-client
+      TELCONOVA_LOG_FILE: /var/log/telconova/gateway.jsonl
+    volumes:
+      - test_logs:/var/log/telconova
+
+  orchestrator:
+    environment:
+      GATEWAY_API_KEY: tn-ui-key-change-me
+      TELCONOVA_LOG_FILE: /var/log/telconova/orchestrator.jsonl
+    volumes:
+      - test_logs:/var/log/telconova
+
+  test-runner:
+    build:
+      context: ./services/api
+      dockerfile: Dockerfile
+    depends_on:
+      vllm-mock:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+      orchestrator:
+        condition: service_healthy
+    environment:
+      GATEWAY_URL: http://gateway:8000
+      ORCHESTRATOR_URL: http://orchestrator:8080
+      VLLM_MOCK_CONTROL_URL: http://vllm-mock:8001
+      GATEWAY_API_KEY: tn-ui-key-change-me
+      TELCONOVA_LOG_DIR: /var/log/telconova
+    volumes:
+      - ./tests:/app/tests:ro
+      - test_logs:/var/log/telconova:ro
+    command: ["pytest", "tests/test_guardrails.py", "tests/test_orchestrator.py", "tests/test_leaks.py", "-v"]
+
+volumes:
+  test_logs:
