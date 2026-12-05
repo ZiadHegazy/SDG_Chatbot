@@ -9,3 +9,4 @@ resources:
   - litellm-k8s-discovery.yaml
   - keda-scaledobjects.yaml
   - llm-d-inference-pool.yaml
+  - llm-d-epp.yaml

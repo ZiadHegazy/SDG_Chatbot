@@ -341,7 +341,7 @@ Use this map to understand how requests flow through the codebase and exactly wh
 #### 8. Kubernetes & Production GPU Serving (`k8s/`)
 - [`k8s/base/`](k8s/base/kustomization.yaml): Hardened 8-service base manifests (`StatefulSet` for `postgres`, stateless `Deployment`s, 3-tier probes, CPU/RAM bounds, non-root `securityContext`, and zero-trust `NetworkPolicy` isolation).
 - [`k8s/overlays/local-kaggle/`](k8s/overlays/local-kaggle/kustomization.yaml): `kind` / `minikube` overlay with `imagePullPolicy: IfNotPresent` and right-sized laptop resource patches (`resource-patches.yaml`) routing to remote Kaggle Cloudflare tunnels.
-- [`k8s/gpu-serving/`](k8s/gpu-serving/kustomization.yaml): Production GPU manifests (`vllm-trusted.yaml`, `vllm-external.yaml`, `headless-services.yaml`, `litellm-k8s-discovery.yaml`, `keda-scaledobjects.yaml`, `llm-d-inference-pool.yaml`).
+- [`k8s/gpu-serving/`](k8s/gpu-serving/kustomization.yaml): Production GPU manifests (`vllm-trusted.yaml`, `vllm-external.yaml`, `headless-services.yaml`, `litellm-k8s-discovery.yaml`, `keda-scaledobjects.yaml`, `llm-d-inference-pool.yaml`, `llm-d-epp.yaml`).
 
 ---
 
@@ -382,7 +382,7 @@ make k8s-down
 - **GPU Scheduling & Isolation ([`vllm-trusted.yaml`](k8s/gpu-serving/vllm-trusted.yaml), [`vllm-external.yaml`](k8s/gpu-serving/vllm-external.yaml)):** Pins `nvidia.com/gpu: 1` (`requests == limits`), `16Gi`–`24Gi` host RAM, `4Gi` `Memory`-backed `/dev/shm`, `ReadOnlyMany` (`ROX`) `hf-models-rox-pvc`, tier `nodeSelector`/`tolerations` (including Spot toleration for `external`), and `vllm-external-isolation-policy` denying egress to `postgres`.
 - **KEDA Autoscaling ([`keda-scaledobjects.yaml`](k8s/gpu-serving/keda-scaledobjects.yaml)):** `ScaledObject`s (`vllm-trusted-scaler`: `1..4` replicas with `fallback.replicas: 2`; `vllm-external-scaler`: `0..6` replicas) scale on Prometheus `AverageValue` queries `sum(vllm:num_requests_waiting)` (`threshold: "4"`) and `sum(vllm:kv_cache_usage_perc)` (`threshold: "0.75"`) with `0s` scale-up / `300s` scale-down stabilization windows.
 - **LiteLLM Pod Discovery ([`headless-services.yaml`](k8s/gpu-serving/headless-services.yaml), [`litellm-k8s-discovery.yaml`](k8s/gpu-serving/litellm-k8s-discovery.yaml)):** `clusterIP: None` headless Services return all Ready pod IPs via CoreDNS `A` records so LiteLLM (`kubernetes_pod_discovery: true`) balances per request with `x-litellm-session-id` KV-cache affinity.
-- **Gateway API Inference Extension / `llm-d` ([`llm-d-inference-pool.yaml`](k8s/gpu-serving/llm-d-inference-pool.yaml)):** Defines `InferencePool` (`inference.networking.k8s.io/v1`) and `HTTPRoute` (`gateway.networking.k8s.io/v1`) routing through an `llm-d` Endpoint Picker (`EPP`, `:9002`) with `failureMode: FailClose` for `trusted` and `FailOpen` for `external`.
+- **Gateway API Inference Extension / `llm-d` ([`llm-d-inference-pool.yaml`](k8s/gpu-serving/llm-d-inference-pool.yaml), [`llm-d-epp.yaml`](k8s/gpu-serving/llm-d-epp.yaml)):** Defines `Gateway` (`telconova-inference-gateway`), `HTTPRoute`, `InferencePool` (`inference.networking.k8s.io/v1`), least-privilege RBAC (`telconova-epp`), `EndpointPickerConfig` scorers (`queue-scorer` + `kv-cache-utilization-scorer` + `prefix-cache-scorer` $\rightarrow$ `max-score-picker`), and `vllm-trusted-epp` / `vllm-external-epp` `Deployment`s (`:9002` gRPC `ext_proc`, `:9003` health) with `failureMode: FailClose` for `trusted` and `FailOpen` for `external`.
 
 ---
 

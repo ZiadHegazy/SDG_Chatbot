@@ -1,0 +1,234 @@
+# Complete Gateway API Inference Extension / llm-d Endpoint Picker (EPP) stack:
+#   1. Gateway (telconova-inference-gateway)
+#   2. Least-privilege RBAC (ServiceAccount, Role, RoleBinding)
+#   3. EndpointPickerConfig (queue-scorer + kv-cache-utilization-scorer + prefix-cache-scorer)
+#   4. vllm-trusted-epp and vllm-external-epp Deployments (gRPC ext_proc :9002, health :9003)
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: telconova-inference-gateway
+  namespace: telconova
+  labels:
+    app.kubernetes.io/part-of: telconova-ai-gateway
+spec:
+  gatewayClassName: envoy-gateway
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: telconova-epp
+  namespace: telconova
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: telconova-epp-role
+  namespace: telconova
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["inference.networking.k8s.io"]
+    resources: ["inferencepools", "inferenceobjectives"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: telconova-epp-rolebinding
+  namespace: telconova
+subjects:
+  - kind: ServiceAccount
+    name: telconova-epp
+    namespace: telconova
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: telconova-epp-role
+---
+# Explicit routing strategy for the llm-d Endpoint Picker:
+# combines queue depth, KV-cache utilization, and prefix-cache affinity.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: telconova-epp-config
+  namespace: telconova
+data:
+  epp-config.yaml: |
+    apiVersion: inference.networking.x-k8s.io/v1alpha1
+    kind: EndpointPickerConfig
+    plugins:
+      - type: queue-scorer
+      - type: kv-cache-utilization-scorer
+      - type: prefix-cache-scorer
+      - type: max-score-picker
+    schedulingProfiles:
+      - name: default
+        plugins:
+          - pluginRef: queue-scorer
+            weight: 2
+          - pluginRef: kv-cache-utilization-scorer
+            weight: 2
+          - pluginRef: prefix-cache-scorer
+            weight: 3
+          - pluginRef: max-score-picker
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-trusted-epp
+  namespace: telconova
+  labels:
+    app: vllm-trusted-epp
+    tier: trusted
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vllm-trusted-epp
+  template:
+    metadata:
+      labels:
+        app: vllm-trusted-epp
+        tier: trusted
+    spec:
+      serviceAccountName: telconova-epp
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: epp
+          image: registry.k8s.io/gateway-api-inference-extension/epp:v1.0.0
+          args:
+            - --pool-name
+            - vllm-trusted-pool
+            - --pool-namespace
+            - telconova
+            - --grpc-port
+            - "9002"
+            - --grpc-health-port
+            - "9003"
+            - --config-file
+            - /etc/epp/epp-config.yaml
+          ports:
+            - name: grpc
+              containerPort: 9002
+            - name: grpc-health
+              containerPort: 9003
+            - name: metrics
+              containerPort: 9090
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "512Mi"
+          readinessProbe:
+            grpc:
+              port: 9003
+              service: inference-extension
+            periodSeconds: 5
+          livenessProbe:
+            grpc:
+              port: 9003
+              service: inference-extension
+            periodSeconds: 15
+          volumeMounts:
+            - name: epp-config
+              mountPath: /etc/epp
+              readOnly: true
+      volumes:
+        - name: epp-config
+          configMap:
+            name: telconova-epp-config
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-external-epp
+  namespace: telconova
+  labels:
+    app: vllm-external-epp
+    tier: external
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vllm-external-epp
+  template:
+    metadata:
+      labels:
+        app: vllm-external-epp
+        tier: external
+    spec:
+      serviceAccountName: telconova-epp
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: epp
+          image: registry.k8s.io/gateway-api-inference-extension/epp:v1.0.0
+          args:
+            - --pool-name
+            - vllm-external-pool
+            - --pool-namespace
+            - telconova
+            - --grpc-port
+            - "9002"
+            - --grpc-health-port
+            - "9003"
+            - --config-file
+            - /etc/epp/epp-config.yaml
+          ports:
+            - name: grpc
+              containerPort: 9002
+            - name: grpc-health
+              containerPort: 9003
+            - name: metrics
+              containerPort: 9090
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "512Mi"
+          readinessProbe:
+            grpc:
+              port: 9003
+              service: inference-extension
+            periodSeconds: 5
+          livenessProbe:
+            grpc:
+              port: 9003
+              service: inference-extension
+            periodSeconds: 15
+          volumeMounts:
+            - name: epp-config
+              mountPath: /etc/epp
+              readOnly: true
+      volumes:
+        - name: epp-config
+          configMap:
+            name: telconova-epp-config
