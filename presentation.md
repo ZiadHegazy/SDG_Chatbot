@@ -40,18 +40,23 @@ flowchart LR
 
 ---
 
-## Slide 3: Dual-Tier Model Serving & Orchestrator State Graph
+## Slide 3: Dual-Tier Model Serving & Orchestrator Workflow Graph
 
 ```mermaid
 flowchart TD
-    In["POST /api/chat (customer_id, message)"] --> N1["Node 1: Intent Classifier\nmodel=telconova-auto | X-Has-Customer-Data=false"]
-    N1 -->|"billing"| B["Billing Agent\nQwen2.5-3B-Instruct | get_bill(), get_balance()"]
-    N1 -->|"plans_limits"| P["Plans & Limits Agent\nQwen2.5-3B-Instruct | get_quote(), get_credit_limit()"]
-    N1 -->|"general_telco"| G["General Telco\nQwen2.5-1.5B-Instruct (external)"]
-    N1 -->|"off_topic"| O["Off-Topic Refusal (0 extra LLM calls)"]
-    B --> Exec["SessionLockedToolExecutor\nInjects authenticated session.customer_id"]
+    In["Entry: POST /api/chat\n(customer_id, message)"] --> N1["Node 1: classify_intent()\ntelconova-auto | X-Has-Customer-Data: false"]
+    N1 -->|"if blocked"| Blk["policy_guardrail\n(0 extra calls)"]
+    N1 -->|"if off_topic"| Off["off_topic_guard\n(0 extra calls)"]
+    N1 -->|"if billing"| B["Billing Agent\ntelconova-trusted | get_bill, get_balance"]
+    N1 -->|"elif plans_limits"| P["Plans & Limits Agent\ntelconova-trusted | get_quote, get_credit_limit"]
+    N1 -->|"else (general_telco)"| G["General Telco Agent\ntelconova-general (external)"]
+    B --> Exec["SessionLockedToolExecutor\nDB lookup -> Pass 2 synthesis"]
     P --> Exec
-    Exec -->|"Parameterized psycopg SQL"| PG[("telconova DB")]
+    Exec -->|"Parameterized SQL"| PG[("telconova DB")]
+    Blk --> Out["OrchestratorChatResponse\n+ DebugMetadata"]
+    Off --> Out
+    G --> Out
+    Exec --> Out
 ```
 
 - **Kaggle Dual-vLLM + Cloudflare Tunnels:** `Qwen2.5-3B-Instruct` (`8001`, Hermes tool parser) and `Qwen2.5-1.5B-Instruct` (`8002`) run via `vllm serve` in [notebooks/kaggle_vllm_setupt.ipynb](notebooks/kaggle_vllm_setupt.ipynb) (auto-splitting across Kaggle T4 x2 GPUs or co-locating at `0.50 + 0.35 = 0.85` VRAM on a single GPU).

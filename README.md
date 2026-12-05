@@ -34,6 +34,30 @@ flowchart LR
     GW -->|"PII-Scrubbed Traces\n(/api/public/ingestion)"| LF["Langfuse :3000"]
 ```
 
+### Orchestrator Workflow Graph (Nodes & Conditional Edges)
+
+Implemented as an explicit async Python state machine (`run_orchestrator_workflow` in [`services/api/orchestrator/graph.py`](services/api/orchestrator/graph.py)) without LangGraph framework overhead:
+
+```mermaid
+flowchart TD
+    In["Entry: POST /api/chat\n(customer_id, message)"] --> N1["Node 1: classify_intent()\ntelconova-auto | X-Has-Customer-Data: false\nJSON repair -> keyword_fallback_route()"]
+
+    N1 -->|"if blocked"| Blk["Node: policy_guardrail\nSalary Refusal (0 extra LLM calls)"]
+    N1 -->|"if off_topic"| Off["Node: off_topic_guard\nOFF_TOPIC_REFUSAL (0 extra LLM calls)"]
+    N1 -->|"if billing"| Bill["Node: Billing Agent\ntelconova-trusted | BILLING_TOOLS"]
+    N1 -->|"elif plans_limits"| Plan["Node: Plans & Limits Agent\ntelconova-trusted | PLANS_TOOLS"]
+    N1 -->|"else (general_telco)"| Gen["Node: General Telco Agent\ntelconova-general | X-Has-Customer-Data: false"]
+
+    Bill --> Exec["Node: SessionLockedToolExecutor\nTool call / _infer_fallback_tool()\n-> Pass 2 Grounded Synthesis"]
+    Plan --> Exec
+    Exec -->|"Parameterized SQL"| PG[("telconova DB")]
+
+    Blk --> Out["Return OrchestratorChatResponse\n+ DebugMetadata (tier, cost, actions)"]
+    Off --> Out
+    Gen --> Out
+    Exec --> Out
+```
+
 ### Why Two Gateways? (`gateway:8000` Policy Plane vs. `litellm:4000` Model Abstraction Plane)
 
 Separating the **Policy Gateway (`:8000`)** from **LiteLLM Proxy (`:4000`)** decouples **security and compliance policy** from **LLM provider abstraction**. LiteLLM's `config.yaml` is built to route requests based on a static `model` string (`telconova-trusted` vs. `telconova-external`) and manage upstream credentials, timeouts, and retries—it cannot natively inspect custom HTTP headers, scan `tool` role payloads, run Luhn card checksums, or guarantee zero-PII structured logging purely through YAML.
