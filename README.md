@@ -2,7 +2,33 @@
 
 **TelcoNova AI Gateway** is a governed, multi-tier LLMOps platform for a telecommunications customer assistant. It enforces zero-PII logging hygiene, deterministic fail-closed tier routing (`trusted` vs. `external`), session-locked PostgreSQL tool execution, and full observability via Prometheus, Grafana, and Langfuse.
 
-> **Build Status:** Phase 5 — Streamlit Customer Chat UI & Per-Message Debug Panel (`ui:8501`) implemented.
+> **Build Status:** Phase 6 — Observability Stack (Prometheus, Pre-Provisioned Grafana, Langfuse) & Docker Compose orchestrating all services.
+
+---
+
+## Observability & Docker Compose Stack
+
+`docker-compose.yml` wires the complete TelcoNova platform:
+
+| Service | Port | Purpose |
+| :--- | :--- | :--- |
+| `postgres` | `5432` | Isolated `telconova`, `litellm`, and `langfuse` DBs |
+| `langfuse` | `3000` | Headless-bootstrapped LLM tracing (`LANGFUSE_INIT_*`) |
+| `litellm` | `4000` | Model proxy (`telconova-trusted`, `telconova-external`) + `langfuse_otel` |
+| `gateway` | `8000` | Policy & guardrail gateway + `/metrics` |
+| `orchestrator` | `8080` | State graph & session-locked PostgreSQL tools |
+| `ui` | `8501` | Streamlit customer chat UI & Governance Inspector |
+| `prometheus` | `9090` | Scrapes `gateway:8000/metrics` every 15s |
+| `grafana` | `3001` | Pre-provisioned `TelcoNova AI Gateway Overview` dashboard |
+| `vllm-trusted` / `vllm-external` | `8001` / `8002` | Optional `--profile local-gpu` containers |
+
+### Pre-Provisioned Grafana Dashboard (`telconova_overview.json`)
+- Requests/sec by model alias, tier, and HTTP status
+- Token throughput by tier and token type (`prompt` / `completion`)
+- Routing decisions by tier and reason
+- Guardrail redactions & salary blocks (`input` / `output`)
+- Latency `p50` & `p95` and TTFT `p50` & `p95` histograms
+- Gateway errors by tier and error type
 
 ---
 

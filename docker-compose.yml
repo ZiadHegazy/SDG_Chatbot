@@ -1,0 +1,251 @@
+services:
+  postgres:
+    image: postgres:latest
+    container_name: telconova-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-telconova}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_postgres_password}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-telconova} -d telconova"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  langfuse:
+    image: langfuse/langfuse:2
+    container_name: telconova-langfuse
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: ${LANGFUSE_DATABASE_URL:-postgresql://telconova:change_me_postgres_password@postgres:5432/langfuse}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-change_me_nextauth_secret_minimum_32_chars}
+      NEXTAUTH_URL: http://localhost:3000
+      SALT: ${LANGFUSE_SALT:-change_me_langfuse_salt_minimum_32_chars}
+      TELEMETRY_ENABLED: "false"
+      LANGFUSE_INIT_ORG_ID: ${LANGFUSE_INIT_ORG_ID:-telconova-org}
+      LANGFUSE_INIT_ORG_NAME: ${LANGFUSE_INIT_ORG_NAME:-TelcoNova}
+      LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_INIT_PROJECT_ID:-telconova-gateway}
+      LANGFUSE_INIT_PROJECT_NAME: ${LANGFUSE_INIT_PROJECT_NAME:-TelcoNova AI Gateway}
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_INIT_PROJECT_PUBLIC_KEY:-pk-lf-telconova-change-me}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_INIT_PROJECT_SECRET_KEY:-sk-lf-telconova-change-me}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:-admin@telconova.local}
+      LANGFUSE_INIT_USER_NAME: ${LANGFUSE_INIT_USER_NAME:-TelcoNova Admin}
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:-change_me_langfuse_password}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/public/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    container_name: telconova-litellm
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./config/litellm_config.yaml:/app/config.yaml:ro
+    command: ["--config", "/app/config.yaml", "--port", "4000", "--host", "0.0.0.0"]
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-telconova-litellm-change-me}
+      LITELLM_DATABASE_URL: ${LITELLM_DATABASE_URL:-postgresql://telconova:change_me_postgres_password@postgres:5432/litellm}
+      LITELLM_OTEL_V2: ${LITELLM_OTEL_V2:-true}
+      TRUSTED_VLLM_URL: ${TRUSTED_VLLM_URL:-http://vllm-trusted:8001/v1}
+      VLLM_TRUSTED_KEY: ${VLLM_TRUSTED_KEY:-change_me_vllm_trusted_key}
+      EXTERNAL_VLLM_URL: ${EXTERNAL_VLLM_URL:-http://vllm-external:8002/v1}
+      VLLM_EXTERNAL_KEY: ${VLLM_EXTERNAL_KEY:-change_me_vllm_external_key}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse:3000}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-telconova-change-me}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-telconova-change-me}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://langfuse:3000/api/public/otel}
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  gateway:
+    build:
+      context: ./services/api
+      dockerfile: Dockerfile
+    container_name: telconova-gateway
+    restart: unless-stopped
+    depends_on:
+      litellm:
+        condition: service_healthy
+    command: ["uvicorn", "gateway.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+    environment:
+      GATEWAY_CLIENT_KEYS: ${GATEWAY_CLIENT_KEYS:-tn-ui-key-change-me:streamlit-ui,tn-eval-key-change-me:eval-client}
+      LITELLM_URL: ${LITELLM_URL:-http://litellm:4000}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-telconova-litellm-change-me}
+      GATEWAY_REQUEST_TIMEOUT_SECONDS: ${GATEWAY_REQUEST_TIMEOUT_SECONDS:-30}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  orchestrator:
+    build:
+      context: ./services/api
+      dockerfile: Dockerfile
+    container_name: telconova-orchestrator
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+    command: ["uvicorn", "orchestrator.main:app", "--host", "0.0.0.0", "--port", "8080"]
+    ports:
+      - "8080:8080"
+    environment:
+      TELCONOVA_DATABASE_URL: ${TELCONOVA_DATABASE_URL:-postgresql://telconova:change_me_postgres_password@postgres:5432/telconova}
+      GATEWAY_URL: ${GATEWAY_URL:-http://gateway:8000}
+      GATEWAY_API_KEY: ${GATEWAY_API_KEY:-tn-ui-key-change-me}
+      GATEWAY_REQUEST_TIMEOUT_SECONDS: ${GATEWAY_REQUEST_TIMEOUT_SECONDS:-30}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  ui:
+    build:
+      context: ./services/ui
+      dockerfile: Dockerfile
+    container_name: telconova-ui
+    restart: unless-stopped
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+    ports:
+      - "8501:8501"
+    environment:
+      ORCHESTRATOR_URL: http://orchestrator:8080
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8501/_stcore/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: telconova-prometheus
+    restart: unless-stopped
+    depends_on:
+      - gateway
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: telconova-grafana
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change_me_grafana_password}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+
+  # Optional local GPU profile for hosts with an NVIDIA GPU
+  vllm-trusted:
+    image: vllm/vllm-openai:latest
+    container_name: telconova-local-vllm-trusted
+    profiles: ["local-gpu"]
+    ipc: host
+    ports:
+      - "8001:8001"
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+    command:
+      - --model
+      - Qwen/Qwen2.5-3B-Instruct
+      - --port
+      - "8001"
+      - --dtype
+      - half
+      - --gpu-memory-utilization
+      - "0.50"
+      - --max-model-len
+      - "4096"
+      - --max-num-seqs
+      - "16"
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - hermes
+      - --api-key
+      - ${VLLM_TRUSTED_KEY:-change_me_vllm_trusted_key}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  vllm-external:
+    image: vllm/vllm-openai:latest
+    container_name: telconova-local-vllm-external
+    profiles: ["local-gpu"]
+    ipc: host
+    ports:
+      - "8002:8002"
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+    command:
+      - --model
+      - Qwen/Qwen2.5-1.5B-Instruct
+      - --port
+      - "8002"
+      - --dtype
+      - half
+      - --gpu-memory-utilization
+      - "0.35"
+      - --max-model-len
+      - "4096"
+      - --max-num-seqs
+      - "16"
+      - --api-key
+      - ${VLLM_EXTERNAL_KEY:-change_me_vllm_external_key}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  pgdata:
+  prometheus_data:
+  grafana_data:
+  hf_cache:
