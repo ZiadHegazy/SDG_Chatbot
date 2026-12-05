@@ -129,20 +129,35 @@ flowchart LR
 ## Slide 7: Production Roadmap & Kubernetes Bonus Architecture
 
 ```mermaid
-flowchart LR
-    subgraph K8S["Kubernetes Namespace: telconova (NetworkPolicy Isolated)"]
-        UI["ui :8501\n(Deployment)"] --> Orch["orchestrator :8080\n(Egress: gateway + pg only)"]
-        Orch --> PG[("postgres :5432\nStatefulSet + RWO PVC")]
-        Orch --> GW["gateway :8000\n(Zero-PII + Fail-Closed)"]
-        GW --> LLLM["litellm :4000\n(kubernetes_pod_discovery)"]
-        Prom["prometheus :9090"] --> KEDA["KEDA ScaledObjects\n(waiting & kv_cache)"]
-        KEDA -.->|"Scale 1..4 / 0..6"| VT
+flowchart TB
+    subgraph APP["Namespace: telconova — Core App & Governance Plane"]
+        UI["Deployment: ui (:8501)"] --> Orch["Deployment: orchestrator (:8080)\nEgress: gateway + postgres + DNS only"]
+        Orch -->|"SQL :5432"| PG[("StatefulSet: postgres\n1Gi RWO PVC")]
+        Orch -->|"API :8000"| GW["Deployment: gateway (:8000)\nZero-PII + Fail-Closed"]
+        GW -->|"Traces :3000"| LF["Deployment: langfuse (:3000)"]
+        GW -->|"Proxy :4000"| LLLM["Deployment: litellm (:4000)\nkubernetes_pod_discovery"]
     end
-    LLLM -->|"Local Overlay\n(kind/minikube)"| CF["Kaggle Cloudflare Tunnels"]
-    LLLM -->|"Prod GPU Overlay\nHeadless Svc / llm-d EPP"| VT["vllm-trusted / external\nInferencePool + ROX PVC"]
+
+    subgraph OBS["Observability & Autoscaling"]
+        Prom["prometheus (:9090)"] --> Graf["grafana (:3001)"]
+        Prom -->|"waiting & kv_cache"| KEDA["KEDA ScaledObjects\n1..4 / 0..6"]
+    end
+    GW -->|"/metrics"| Prom
+
+    LLLM -.->|"Overlay: local-kaggle"| CF["Kaggle Cloudflare Tunnels"]
+
+    subgraph GPU["k8s/gpu-serving/ — Multi-Replica GPU & llm-d Plane"]
+        IGW["Gateway + HTTPRoute"] --> Pool["InferencePool (v1)\nFailClose (trusted) / FailOpen (ext)"]
+        Pool <-->|"gRPC :9002"| EPP["llm-d EPP Deployments\nqueue + kv + prefix scorers"]
+        LLLM -->|"Headless Svc (clusterIP: None)"| VT["vllm-trusted (:8001) & vllm-external (:8002)\nnvidia.com/gpu: 1 | ROX PVC | Spot Isolation"]
+        Pool --> VT
+    end
+
+    KEDA -.->|"Scale Pods"| VT
+    VT -->|"/metrics"| Prom
 ```
 
 - **Local `kind` / `minikube` Stack (`k8s/overlays/local-kaggle/`):** Runs all 8 core services on CPU (`StatefulSet` + stateless `Deployment`s, 3-tier probes, non-root `SecurityContext`, `NetworkPolicy`) connected to remote Kaggle tunnels via `make k8s-update-urls`.
 - **KEDA Autoscaling (`k8s/gpu-serving/keda-scaledobjects.yaml`):** Scales `vllm-trusted` (`1..4`, `fallback: 2`) and `vllm-external` (`0..6`) on Prometheus triggers `sum(vllm:num_requests_waiting)` and `sum(vllm:kv_cache_usage_perc)` (`0s` up / `300s` down).
-- **Multi-Replica L7 Inference Routing:** Supports both **Headless Service (`clusterIP: None`) + LiteLLM `kubernetes_pod_discovery`** (`x-litellm-session-id` affinity) and **Gateway API `InferencePool` (`llm-d` EPP)** (`failureMode: FailClose` for `trusted`).
+- **Multi-Replica L7 Inference Routing:** Supports both **Headless Service (`clusterIP: None`) + LiteLLM `kubernetes_pod_discovery`** (`x-litellm-session-id` affinity) and **Gateway API `InferencePool` (`llm-d` EPP)** (`EndpointPickerConfig`: `queue` + `kv-cache` + `prefix-cache` scorers, `failureMode: FailClose` for `trusted`).
 - **Verified R7 Suite (`make test-leaks`):** **23 / 23 PASSED (1.03s)** across [tests/test_guardrails.py](tests/test_guardrails.py) (14), [tests/test_orchestrator.py](tests/test_orchestrator.py) (4), and [tests/test_leaks.py](tests/test_leaks.py) (5).

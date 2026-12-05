@@ -349,6 +349,50 @@ Use this map to understand how requests flow through the codebase and exactly wh
 
 Using **Kustomize (`kubectl apply -k`)**, the `k8s/` directory splits cleanly into a **runnable local stack** connected to remote Kaggle vLLM tunnels (`k8s/overlays/local-kaggle/`) and **production GPU serving manifests** (`k8s/gpu-serving/`).
 
+### Production-Grade Kubernetes Cluster Architecture (`Namespace: telconova`)
+
+```mermaid
+flowchart TB
+    User["User / Client Browser"] -->|"Port-Forward / Ingress :8501"| UI["Deployment: ui (:8501)\nNon-Root | /_stcore/health"]
+    UI --> Orch["Deployment: orchestrator (:8080)\nNetworkPolicy: Egress -> gateway + postgres + DNS only"]
+    Orch -->|"Session-Locked SQL :5432"| PG[("StatefulSet: postgres (:5432)\n1Gi RWO PVC | pg_isready probes")]
+    Orch -->|"POST /v1/chat/completions :8000"| GW["Deployment: gateway (:8000)\nZero-PII + Fail-Closed | Egress -> litellm + langfuse"]
+
+    GW -->|"Scrubbed Traces :3000"| LF["Deployment: langfuse (:3000)\nPostgres DB + Headless Init"]
+    GW -->|"Routed Model Alias :4000"| LLLM["Deployment: litellm (:4000)\nstore_model_in_db: false"]
+
+    subgraph OBS["Observability & KEDA Autoscaling"]
+        Prom["Deployment: prometheus (:9090)\nScrapes gateway + vLLM /metrics"] --> Graf["Deployment: grafana (:3001)\n16-Entry Provisioned Dashboard"]
+        Prom -->|"num_requests_waiting & kv_cache_usage_perc"| KEDA["KEDA ScaledObjects\ntrusted: 1..4 (fallback 2) | external: 0..6"]
+    end
+    GW -->|"/metrics :8000"| Prom
+
+    LLLM -.->|"Overlay: local-kaggle"| CF["Remote Kaggle vLLM\nCloudflare HTTPS Tunnels"]
+
+    subgraph GPU["Production GPU Serving Plane (k8s/gpu-serving/)"]
+        IGW["Gateway + HTTPRoute\n(/v1/trusted & /v1/external)"] --> PoolT["InferencePool: vllm-trusted-pool\nfailureMode: FailClose"]
+        IGW --> PoolE["InferencePool: vllm-external-pool\nfailureMode: FailOpen"]
+        PoolT <-->|"gRPC ext_proc :9002"| EPPT["Deployment: vllm-trusted-epp\nqueue + kv-cache + prefix-cache scorers"]
+        PoolE <-->|"gRPC ext_proc :9002"| EPPE["Deployment: vllm-external-epp\nRBAC: telconova-epp"]
+
+        HeadlessT["Headless Svc: vllm-trusted-headless\nclusterIP: None (:8001)"] --> VT["Deployment: vllm-trusted (:8001)\nQwen2.5-3B | nvidia.com/gpu: 1 | gpu-tier=trusted"]
+        HeadlessE["Headless Svc: vllm-external-headless\nclusterIP: None (:8002)"] --> VE["Deployment: vllm-external (:8002)\nQwen2.5-1.5B | Spot GPU | NetworkPolicy Isolated"]
+
+        PoolT --> VT
+        PoolE --> VE
+        PVC[("PVC: hf-models-rox-pvc\nReadOnlyMany + 4Gi /dev/shm")] -.-> VT
+        PVC -.-> VE
+    end
+
+    LLLM -->|"Pod Discovery (A Records)"| HeadlessT
+    LLLM -->|"Pod Discovery (A Records)"| HeadlessE
+    LLLM -->|"Optional L7 Inference Gateway"| IGW
+    KEDA -.->|"HPA Scale Replicas"| VT
+    KEDA -.->|"HPA Scale Replicas"| VE
+    VT -->|"/metrics :8001"| Prom
+    VE -->|"/metrics :8002"| Prom
+```
+
 ### 1. Run Locally on `kind` or `minikube` (with Remote Kaggle vLLM)
 
 ```bash
