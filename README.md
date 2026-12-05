@@ -2,6 +2,19 @@
 
 **TelcoNova AI Gateway** is a governed, multi-tier LLMOps platform for a telecommunications customer support assistant. It enforces zero-PII logging hygiene, deterministic fail-closed tier routing (`trusted` vs. `external`), session-locked PostgreSQL tool execution, and full observability via Prometheus, pre-provisioned Grafana, and Langfuse.
 
+## Architectural Assumptions, Capabilities & Known Limits
+
+### What Works Out of the Box
+- Deterministic fail-closed routing (`trusted` outage $\rightarrow$ `HTTP 503`, zero `external` fallback).
+- Ingress and egress regex + Luhn redaction (`[PHONE]`, `[IBAN]`, `[CARD]`).
+- Zero-PII JSON logging (`ZeroPiiJsonFormatter` with `contextvars` `request_id`).
+- Session-locked PostgreSQL tool execution immune to prompt-injected `customer_id` overrides.
+- Pre-provisioned Grafana dashboard, Prometheus scraping (Gateway + Kaggle vLLM `file_sd_configs`), and headless Langfuse v2 trace ingestion.
+
+### Assumptions & Current Limits
+- **Non-streaming gateway responses:** `gateway:8000` sets `stream=False` when calling LiteLLM so full output PII redaction runs reliably before any token reaches the client (streaming SSE chunk-boundary redaction is left for future expansion).
+- **Demo session auth:** The Streamlit UI selects `customer_id` directly for demonstration; production deployments should derive `customer_id` from a verified JWT/OAuth2 session token at the edge.
+- **Regex/Luhn guardrails:** Rule-based PII detection guarantees deterministic sub-millisecond latency without external NER model dependencies, though free-form names or addresses outside phone/IBAN/card patterns are handled via tier isolation rather than NER masking.
 ---
 
 ## Architecture
@@ -487,16 +500,4 @@ make k8s-down
 
 ---
 
-## Architectural Assumptions, Capabilities & Known Limits
 
-### What Works Out of the Box
-- Deterministic fail-closed routing (`trusted` outage $\rightarrow$ `HTTP 503`, zero `external` fallback).
-- Ingress and egress regex + Luhn redaction (`[PHONE]`, `[IBAN]`, `[CARD]`).
-- Zero-PII JSON logging (`ZeroPiiJsonFormatter` with `contextvars` `request_id`).
-- Session-locked PostgreSQL tool execution immune to prompt-injected `customer_id` overrides.
-- Pre-provisioned Grafana dashboard, Prometheus scraping (Gateway + Kaggle vLLM `file_sd_configs`), and headless Langfuse v2 trace ingestion.
-
-### Assumptions & Current Limits
-- **Non-streaming gateway responses:** `gateway:8000` sets `stream=False` when calling LiteLLM so full output PII redaction runs reliably before any token reaches the client (streaming SSE chunk-boundary redaction is left for future expansion).
-- **Demo session auth:** The Streamlit UI selects `customer_id` directly for demonstration; production deployments should derive `customer_id` from a verified JWT/OAuth2 session token at the edge.
-- **Regex/Luhn guardrails:** Rule-based PII detection guarantees deterministic sub-millisecond latency without external NER model dependencies, though free-form names or addresses outside phone/IBAN/card patterns are handled via tier isolation rather than NER masking.
