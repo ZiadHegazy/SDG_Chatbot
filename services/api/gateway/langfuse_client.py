@@ -92,6 +92,9 @@ async def emit_langfuse_trace(
                     "output": completion_tokens,
                     "total": total_tokens,
                     "unit": "TOKENS",
+                    "inputCost": in_cost,
+                    "outputCost": out_cost,
+                    "totalCost": tot_cost,
                 },
                 "costDetails": {
                     "input": in_cost,

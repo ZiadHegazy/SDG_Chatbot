@@ -309,7 +309,7 @@ We model an owned **2× NVIDIA L4 24GB** enterprise inference node amortized lin
 | `blocked` / `503` | Pre-LLM Guardrail / Fail-Closed | **\$0.00** | **\$0.00** | Zero GPU inference calls (`salary_block` / fail-closed `503`) |
 
 ### 3. Where Amortized Cost Is Emitted & Visualized
-- **Gateway (`services/api/gateway/`):** Computes `(input, output, total)` USD via `calculate_request_cost_usd()`, increments `telconova_llm_estimated_cost_usd_total{tier, model_alias}`, attaches `X-Estimated-Cost-USD` to HTTP responses, and emits `"unit": "TOKENS"` + `"costDetails"` into Langfuse `generation-create` events.
+- **Gateway (`services/api/gateway/`):** Computes `(input, output, total)` USD via `calculate_request_cost_usd()`, increments `telconova_llm_estimated_cost_usd_total{tier, model_alias}`, attaches `X-Estimated-Cost-USD` to HTTP responses, and emits `"unit": "TOKENS"` + `inputCost`/`outputCost`/`totalCost` inside `usage` (Langfuse v2 schema, alongside `costDetails`) into Langfuse `generation-create` events.
 - **Orchestrator & UI (`services/api/orchestrator/`, `services/ui/app.py`):** Sums multi-hop `X-Estimated-Cost-USD` values across Classifier (`telconova-auto`) + Specialist Agent calls and surfaces **Estimated Cost (USD)** inside every turn's **Governance Inspector**.
 - **Grafana & Load Benchmark (`monitoring/grafana/dashboards/telconova_overview.json`, `scripts/load_test.py`):** Panels `17` & `18` plot cumulative spend and projected hourly burn rate (`USD/hr`), while `load_test.py` prints total benchmark spend, cost per `1,000` requests, and per-tier cost breakdown.
 

@@ -435,5 +435,8 @@ async def test_calculate_request_cost_usd_and_langfuse_cost_details(
     assert len(captured_payloads) == 1
     gen_body = captured_payloads[0]["batch"][1]["body"]
     assert gen_body["usage"]["unit"] == "TOKENS"
+    assert gen_body["usage"]["inputCost"] == 0.00012
+    assert gen_body["usage"]["outputCost"] == 0.00018
+    assert gen_body["usage"]["totalCost"] == 0.0003
     assert gen_body["costDetails"] == {"input": 0.00012, "output": 0.00018, "total": 0.0003}
     assert captured_payloads[0]["batch"][0]["body"]["metadata"]["estimated_cost_usd"] == 0.0003
