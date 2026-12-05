@@ -129,6 +129,47 @@ Before inspecting metrics or traces, generate at least a few requests (either vi
      - **Tags & Metadata:** `tier` (`trusted`, `external`, `blocked`), `routing_reason`, `guardrail_actions`, `client_id`, and `model_alias`.
      - **Input / Output & Tokens:** Strictly PII-scrubbed messages (`[PHONE]`, `[IBAN]`, `[CARD]`) and token counts (`prompt_tokens`, `completion_tokens`, `total_tokens`).
 
+### 3. Concrete Steps to Trace a Failed Request (`request_id`) Across Containers
+
+When the Streamlit UI shows an error (e.g. `Fail-Closed / Error (503)`) or you want to diagnose why a specific request failed:
+
+1. **Copy the `request_id`:**
+   - From the UI error banner (e.g. `request_id=51aea4ba-8ed8-4ef9-87ec-40ee34d5b9a7`) or from the message's **Governance Inspector**.
+2. **Trace `gateway` and `orchestrator` logs by `request_id`:**
+   - **Windows PowerShell:**
+     ```powershell
+     docker compose logs gateway orchestrator | Select-String "<request_id>"
+     ```
+   - **Linux / macOS / Git Bash:**
+     ```bash
+     docker compose logs gateway orchestrator | grep "<request_id>"
+     ```
+   - Inspect the JSON log fields returned:
+     - `event_type: "routing"` $\rightarrow$ confirms which `tier` (`trusted` / `external`) and `reason` were chosen.
+     - `action: "redacted"` $\rightarrow$ confirms which PII type (`phone` / `iban` / `card`) was masked.
+     - `action: "fail_closed"` $\rightarrow$ shows `status_code` (`502`, `503`, `429`) or `error_type` (`ConnectError`, `TimeoutException`).
+3. **Check `litellm` logs for the upstream root cause:**
+   ```bash
+   docker compose logs --tail=80 litellm
+   ```
+   - `BadGatewayError` / `HTTP 502` or `530`: Your Kaggle `vllm serve` or Cloudflare tunnel went down mid-request or expired.
+   - `AuthenticationError` / `HTTP 401`: `VLLM_TRUSTED_KEY` or `VLLM_EXTERNAL_KEY` in `.env` does not match the `--api-key` passed to `vllm serve` on Kaggle.
+   - `Timeout`: Upstream took longer than `120s`.
+   - `ConnectError` on `http://litellm:4000`: `telconova-litellm` was still booting (`docker ps` shows `health: starting`).
+4. **Check supporting containers if `orchestrator` or `ui` failed before reaching LiteLLM:**
+   ```bash
+   docker compose logs --tail=50 postgres ui
+   ```
+   - `postgres`: Connection or credential mismatch (`telconova_db`).
+   - `ui`: Timeout reaching `orchestrator:8080`.
+5. **Verify Kaggle Cloudflare tunnels directly:**
+   ```bash
+   python scripts/set_kaggle_urls.py
+   ```
+   Or curl `<URL>/v1/models` with `Authorization: Bearer <VLLM_*_KEY>` to confirm both tunnels return `200 OK`.
+6. **If the request returned `HTTP 200` (bad/wrong answer instead of an error):**
+   - Container logs omit prompt/completion text by design (Zero-PII hygiene). Open **Langfuse** (`http://localhost:3000`) $\rightarrow$ **Tracing $\rightarrow$ Traces**, paste `<request_id>` into the search bar, and inspect the exact scrubbed messages, tool outputs, and model reply.
+
 ---
 
 ## Automated Verification (`R7` Leak Suite & Live Smoke Tests)
