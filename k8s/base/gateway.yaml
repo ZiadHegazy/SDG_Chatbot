@@ -58,6 +58,26 @@ spec:
                 configMapKeyRef:
                   name: telconova-config
                   key: GATEWAY_REQUEST_TIMEOUT_SECONDS
+            - name: TRUSTED_INPUT_COST_PER_1M
+              valueFrom:
+                configMapKeyRef:
+                  name: telconova-config
+                  key: TRUSTED_INPUT_COST_PER_1M
+            - name: TRUSTED_OUTPUT_COST_PER_1M
+              valueFrom:
+                configMapKeyRef:
+                  name: telconova-config
+                  key: TRUSTED_OUTPUT_COST_PER_1M
+            - name: EXTERNAL_INPUT_COST_PER_1M
+              valueFrom:
+                configMapKeyRef:
+                  name: telconova-config
+                  key: EXTERNAL_INPUT_COST_PER_1M
+            - name: EXTERNAL_OUTPUT_COST_PER_1M
+              valueFrom:
+                configMapKeyRef:
+                  name: telconova-config
+                  key: EXTERNAL_OUTPUT_COST_PER_1M
             - name: LANGFUSE_HOST
               valueFrom:
                 configMapKeyRef:

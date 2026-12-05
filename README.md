@@ -257,6 +257,51 @@ Both tiers run open-weight Qwen2.5 Instruct models ($\le 3\text{B}$ params) co-l
 
 ---
 
+## FinOps & Amortized GPU Unit Economics (CapEx + OpEx)
+
+Even though development runs on Kaggle `GPU T4 x2` sandboxes, TelcoNova tracks realistic production unit economics across **Prometheus**, **Grafana**, **Langfuse**, **Streamlit**, and **`scripts/load_test.py`**.
+
+### 1. Enterprise Inference Hardware Baseline (`2× NVIDIA L4 24GB`)
+
+We model an owned **2× NVIDIA L4 24GB** enterprise inference node amortized linearly over **3 years** (`26,280 hours`):
+
+- **GPU CapEx ($C_{\text{GPUs}}$):** $2 \times \$3,500 = \$7,000$
+- **Host Server CapEx ($C_{\text{Host}}$):** $\$4,500$ (CPU, 128 GB ECC RAM, 2 TB NVMe, redundant PSU)
+- **Total Server CapEx ($C_{\text{CapEx}}$):** $\$11,500$ ($\mathbf{\$5,750\text{ per GPU}}$)
+
+### 2. Step-by-Step Cost Equations & Assumptions
+
+1. **Hourly Amortized CapEx per GPU ($C_{\text{CapEx/hr}}$):**
+   $$C_{\text{CapEx/hr}} = \frac{C_{\text{CapEx}} / N_{\text{GPUs}}}{T_{\text{years}} \times 8,760\text{ hr/yr}} = \frac{\$5,750}{26,280\text{ hr}} \approx \mathbf{\$0.2188\text{/GPU-hr}}$$
+
+2. **Hourly Operational Expense per GPU ($C_{\text{OpEx/hr}}$):**
+   - **Power & Cooling ($C_{\text{Power}}$):** Each L4 (`72W` TDP) plus its half-share of host CPU/RAM/fans (`78W`) draws $P_{\text{IT}} = 0.15\text{ kW}$. At $\text{PUE} = 1.4$ and $\$0.12\text{/kWh}$:
+     $$C_{\text{Power}} = 0.15\text{ kW} \times 1.4 \times \$0.12\text{/kWh} = \$0.0252\text{/GPU-hr}$$
+   - **Hardware Maintenance, Support & Colocation ($C_{\text{Maint+Colo}}$):** `15%` annual CapEx support + rack/network allocation:
+     $$C_{\text{Maint+Colo}} = \frac{0.15 \times \$5,750}{8,760\text{ hr/yr}} + \$0.0350 = \$0.0985 + \$0.0350 = \$0.1335\text{/GPU-hr}$$
+   - **Total Hourly OpEx:** $C_{\text{OpEx/hr}} = \$0.0252 + \$0.1335 = \mathbf{\$0.1587\text{/GPU-hr}}$
+
+3. **Duty-Cycle-Adjusted Effective Hourly Cost ($C_{\text{effective/hr}}$):**
+   Accounting for realistic production GPU utilization ($\eta = 65\%$):
+   $$C_{\text{effective/hr}} = \frac{C_{\text{CapEx/hr}} + C_{\text{OpEx/hr}}}{\eta} = \frac{\$0.2188 + \$0.1587}{0.65} = \$0.5808 \approx \mathbf{\$0.585\text{/effective GPU-hr}}$$
+
+4. **Per-1M Token Pricing Schedule (`.env` / `GatewaySettings`):**
+   Applying sustained blended throughput per L4 and a `3:1` output-to-input weight (prefix-cached prefill is ~3× cheaper than memory-bandwidth-bound autoregressive decode):
+   $$\text{Cost}_{\text{req}} = \frac{\text{prompt\_tokens}}{10^6} \times R_{\text{in}}(\text{tier}) + \frac{\text{completion\_tokens}}{10^6} \times R_{\text{out}}(\text{tier})$$
+
+| Routing Tier | Model | Input Rate ($R_{\text{in}}$ / 1M) | Output Rate ($R_{\text{out}}$ / 1M) | Cost Basis |
+| :--- | :--- | :---: | :---: | :--- |
+| `trusted` | `Qwen2.5-3B-Instruct` | **\$0.12** | **\$0.36** | Dedicated enterprise L4 shard + Hermes tool loops |
+| `external` | `Qwen2.5-1.5B-Instruct` | **\$0.06** | **\$0.18** | ~50% compute & KV-cache footprint (Spot/external tier) |
+| `blocked` / `503` | Pre-LLM Guardrail / Fail-Closed | **\$0.00** | **\$0.00** | Zero GPU inference calls (`salary_block` / fail-closed `503`) |
+
+### 3. Where Amortized Cost Is Emitted & Visualized
+- **Gateway (`services/api/gateway/`):** Computes `(input, output, total)` USD via `calculate_request_cost_usd()`, increments `telconova_llm_estimated_cost_usd_total{tier, model_alias}`, attaches `X-Estimated-Cost-USD` to HTTP responses, and emits `"unit": "TOKENS"` + `"costDetails"` into Langfuse `generation-create` events.
+- **Orchestrator & UI (`services/api/orchestrator/`, `services/ui/app.py`):** Sums multi-hop `X-Estimated-Cost-USD` values across Classifier (`telconova-auto`) + Specialist Agent calls and surfaces **Estimated Cost (USD)** inside every turn's **Governance Inspector**.
+- **Grafana & Load Benchmark (`monitoring/grafana/dashboards/telconova_overview.json`, `scripts/load_test.py`):** Panels `17` & `18` plot cumulative spend and projected hourly burn rate (`USD/hr`), while `load_test.py` prints total benchmark spend, cost per `1,000` requests, and per-tier cost breakdown.
+
+---
+
 ## Database Schema (`db/init.sql`)
 
 Initializes three isolated databases (`telconova`, `litellm`, `langfuse`) and seeds `telconova` (`customers`, `customer_accounts`, `bills`, `plan_catalog`):
@@ -280,9 +325,9 @@ Use this map to understand how requests flow through the codebase and exactly wh
 | **PII regexes or Luhn card validation** | `services/api/shared/pii.py` | `_IBAN_PATTERN`, `_CARD_PATTERN`, `_PHONE_PATTERNS`, `luhn_check()`, `redact_pii()` |
 | **Blocked topics (e.g., add HR/legal blocks)** | `services/api/gateway/guardrails.py` | `_SALARY_PATTERN`, `is_salary_inquiry()`, `SALARY_REFUSAL_MESSAGE`, `scrub_messages()`, `scrub_completion_payload()` |
 | **Tier routing rules or allowed model aliases** | `services/api/gateway/routing.py` | `ALLOWED_CLIENT_ALIASES`, `RoutingDecision`, `resolve_routing()` |
-| **Gateway client API keys or timeouts** | `services/api/gateway/config.py` & `.env` | `GatewaySettings.parse_client_keys()`, `gateway_request_timeout_seconds` |
+| **Gateway client API keys, costs, or timeouts** | `services/api/gateway/config.py` & `.env` | `GatewaySettings`, `calculate_request_cost_usd()`, `*_COST_PER_1M` |
 | **Zero-PII log fields or JSONL output** | `services/api/shared/logging.py` | `_ALLOWED_EXTRA_KEYS`, `ZeroPiiJsonFormatter`, `get_logger()` |
-| **Gateway Prometheus metrics** | `services/api/gateway/metrics.py` | `LLM_REQUESTS_TOTAL`, `LLM_TOKENS_TOTAL`, `LLM_LATENCY_SECONDS`, `LLM_TTFT_SECONDS`, `GUARDRAIL_EVENTS_TOTAL`, `ROUTING_DECISIONS_TOTAL`, `GATEWAY_ERRORS_TOTAL` |
+| **Gateway Prometheus metrics** | `services/api/gateway/metrics.py` | `LLM_REQUESTS_TOTAL`, `LLM_TOKENS_TOTAL`, `LLM_ESTIMATED_COST_USD_TOTAL`, `LLM_LATENCY_SECONDS`, `LLM_TTFT_SECONDS`, `GUARDRAIL_EVENTS_TOTAL`, `ROUTING_DECISIONS_TOTAL`, `GATEWAY_ERRORS_TOTAL` |
 | **Langfuse v2 trace payload / tags** | `services/api/gateway/langfuse_client.py` | `emit_langfuse_trace()` |
 | **Intent classification labels or fallback keywords** | `services/api/orchestrator/classifier.py` | `IntentRoute`, `CLASSIFIER_SYSTEM_PROMPT`, `parse_intent_route()`, `keyword_fallback_route()`, `classify_intent()` |
 | **Agent prompts, tool loop, or new specialist agents** | `services/api/orchestrator/graph.py` | `BILLING_SYSTEM_PROMPT`, `PLANS_SYSTEM_PROMPT`, `GENERAL_SYSTEM_PROMPT`, `OFF_TOPIC_REFUSAL`, `_run_tool_agent()`, `run_orchestrator_workflow()` |
@@ -341,7 +386,7 @@ Use this map to understand how requests flow through the codebase and exactly wh
 - [`monitoring/prometheus/targets/vllm_kaggle.json`](monitoring/prometheus/targets/vllm_kaggle.json): Target JSON file watched by Prometheus and updated automatically by `scripts/set_kaggle_urls.py`.
 - [`monitoring/grafana/provisioning/datasources/prometheus.yml`](monitoring/grafana/provisioning/datasources/prometheus.yml): Auto-provisions the Prometheus datasource (`uid: prometheus`).
 - [`monitoring/grafana/provisioning/dashboards/dashboards.yml`](monitoring/grafana/provisioning/dashboards/dashboards.yml): Auto-loads dashboard JSON files every 15s.
-- [`monitoring/grafana/dashboards/telconova_overview.json`](monitoring/grafana/dashboards/telconova_overview.json): 16-entry dashboard combining the 7 Gateway Governance panels with the **Kaggle GPU & vLLM Engine Telemetry** row (8 vLLM V1 panels).
+- [`monitoring/grafana/dashboards/telconova_overview.json`](monitoring/grafana/dashboards/telconova_overview.json): 18-entry dashboard combining the 7 Gateway Governance panels, the **Kaggle GPU & vLLM Engine Telemetry** row (8 vLLM V1 panels), and 2 **FinOps CapEx + OpEx Cost** panels.
 
 #### 7. Automated Test Suite (`tests/`)
 - [`tests/conftest.py`](tests/conftest.py): Dual-role module—runs as the recording & fault-injectable dual-vLLM HTTP stub (`:8001` / `:8002`, `/__mock/reset`, `/__mock/fault`, `/__mock/calls`) in `docker-compose.test.yml` and provides `test_env` / `vllm_mock` pytest fixtures.

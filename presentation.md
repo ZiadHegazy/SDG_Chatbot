@@ -55,6 +55,7 @@ flowchart TD
 ```
 
 - **Kaggle Dual-vLLM + Cloudflare Tunnels:** `Qwen2.5-3B-Instruct` (`8001`, Hermes tool parser) and `Qwen2.5-1.5B-Instruct` (`8002`) run via `vllm serve` in [notebooks/kaggle_vllm_setupt.ipynb](notebooks/kaggle_vllm_setupt.ipynb) (auto-splitting across Kaggle T4 x2 GPUs or co-locating at `0.50 + 0.35 = 0.85` VRAM on a single GPU).
+- **Amortized Production Unit Economics (`2× NVIDIA L4 24GB` Baseline):** Models \$11,500 server CapEx (3-yr linear amortization = `$0.2188/GPU-hr`) + PUE-1.4 power & maint OpEx (`$0.1587/GPU-hr`) at 65% duty cycle (`~$0.585/effective GPU-hr`) $\rightarrow$ `trusted` (`$0.12`/`$0.36` per 1M in/out tokens), `external` (`$0.06`/`$0.18`), `blocked`/`503` (`$0.00`).
 - **Instant Tunnel Refresh:** Whenever Kaggle restarts, `python scripts/set_kaggle_urls.py` normalizes the two new Cloudflare URLs, updates `.env`, probes `/v1/models`, and hot-recreates only `litellm` (`store_model_in_db: false`).
 - **Session-Locked Tools:** Tool schemas never expose `customer_id`; `SessionLockedToolExecutor` enforces `WHERE customer_id = session.customer_id`.
 
@@ -118,9 +119,9 @@ flowchart LR
 ```
 
 **Two-Layer Telemetry:**
-- **Gateway Governance Metrics (`gateway:8000/metrics`):** `telconova_routing_decisions_total`, `telconova_guardrail_events_total`, fail-closed `503`s (`telconova_gateway_errors_total`), API latency/TTFT, and token counts.
+- **Gateway Governance & FinOps Metrics (`gateway:8000/metrics`):** `telconova_routing_decisions_total`, `telconova_guardrail_events_total`, fail-closed `503`s (`telconova_gateway_errors_total`), API latency/TTFT, token counts, and `telconova_llm_estimated_cost_usd_total` (feeding Grafana Cumulative Cost & Hourly Burn Rate panels + Streamlit Governance Inspector).
 - **Remote Kaggle vLLM V1 Engine Metrics (`file_sd_configs`):** `vllm:kv_cache_usage_perc`, `vllm:num_requests_running` / `vllm:num_requests_waiting`, `TTFT`, `ITL`, phase latency (`queue` vs. `prefill` vs. `decode`), and `vllm:prefix_cache_hits_total`—hot-reloaded within 5s whenever `scripts/set_kaggle_urls.py` updates tunnel hostnames.
-- **Langfuse (`:3000`):** PII-scrubbed traces keyed 1:1 by `X-Request-ID`.
+- **Langfuse (`:3000`):** PII-scrubbed traces keyed 1:1 by `X-Request-ID` with `costDetails` (`input`/`output`/`total` USD) and `TOKENS` usage units.
 
 > **Speaker Note:** Watch `vllm:num_requests_waiting` and `vllm:kv_cache_usage_perc` on Slide 6—these same two Prometheus metrics serve directly as **KEDA Prometheus autoscaling triggers** in our Kubernetes production roadmap (Slide 7), scaling `trusted` and `external` vLLM GPU replicas before KV-cache saturation (`>= 0.75`) or queue buildup degrades TTFT.
 

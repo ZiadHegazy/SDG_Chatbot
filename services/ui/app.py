@@ -64,6 +64,8 @@ def render_debug_panel(debug: dict[str, Any]) -> None:
     agent = debug.get("agent_chosen", "unknown")
     tool_called = debug.get("tool_called") or "none"
     latency = debug.get("latency_ms", 0)
+    cost_usd = float(debug.get("estimated_cost_usd") or 0.0)
+    cost_display = "$0.000000 (Blocked Pre-LLM)" if tier == "blocked" else f"${cost_usd:.6f}"
     guardrail_actions = ", ".join(debug.get("guardrail_actions") or []) or "none"
 
     with st.expander(f"Governance Inspector — tier={tier} | agent={agent} | {latency} ms"):
@@ -73,7 +75,8 @@ def render_debug_panel(debug: dict[str, Any]) -> None:
                 f"**Tier Used:** `{tier}`  \n"
                 f"**Agent Chosen:** `{agent}`  \n"
                 f"**Tool Called:** `{tool_called}`  \n"
-                f"**Latency:** `{latency} ms`"
+                f"**Latency:** `{latency} ms`  \n"
+                f"**Estimated Cost (USD):** `{cost_display}`"
             )
         with col2:
             st.markdown(
@@ -228,6 +231,7 @@ def render_chat_page() -> None:
                             "routing_reason": f"http_{status_code}",
                             "guardrail_actions": [],
                             "latency_ms": 0.0,
+                            "estimated_cost_usd": 0.0,
                         },
                     }
                 )

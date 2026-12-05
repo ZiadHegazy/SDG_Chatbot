@@ -47,3 +47,9 @@ GATEWAY_ERRORS_TOTAL = Counter(
     "Total gateway upstream or validation errors by tier and error type",
     ["tier", "error_type"],
 )
+
+LLM_ESTIMATED_COST_USD_TOTAL = Counter(
+    "telconova_llm_estimated_cost_usd_total",
+    "Cumulative amortized GPU CapEx+OpEx cost in USD",
+    ["tier", "model_alias"],
+)

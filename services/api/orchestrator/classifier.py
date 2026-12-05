@@ -83,6 +83,14 @@ def merge_header_actions(existing: list[str], header_val: str | None) -> list[st
     return existing
 
 
+def parse_cost_header(headers: httpx.Headers) -> float:
+    """Safely parse X-Estimated-Cost-USD response header into a float."""
+    try:
+        return float(headers.get("X-Estimated-Cost-USD") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 async def classify_intent(
     http_client: httpx.AsyncClient,
     gateway_url: str,
@@ -118,6 +126,7 @@ async def classify_intent(
     guardrail_actions = merge_header_actions([], resp.headers.get("X-Guardrail-Actions"))
     tier_used = resp.headers.get("X-Routing-Tier", "external")
     routing_reason = resp.headers.get("X-Routing-Reason", "clean_general_query")
+    cost_usd = parse_cost_header(resp.headers)
 
     if resp.status_code >= 400:
         raise httpx.HTTPStatusError(
@@ -139,6 +148,7 @@ async def classify_intent(
             "tier_used": "blocked",
             "routing_reason": routing_reason,
             "guardrail_actions": guardrail_actions,
+            "estimated_cost_usd": 0.0,
         }
 
     parsed = parse_intent_route(raw_content)
@@ -150,6 +160,7 @@ async def classify_intent(
             "tier_used": tier_used,
             "routing_reason": routing_reason,
             "guardrail_actions": guardrail_actions,
+            "estimated_cost_usd": round(cost_usd, 8),
         }
 
     # 1-step JSON repair attempt
@@ -171,6 +182,7 @@ async def classify_intent(
         "response_format": {"type": "json_object"},
     }
     repair_resp = await http_client.post(url, json=repair_payload, headers=headers)
+    cost_usd += parse_cost_header(repair_resp.headers)
     guardrail_actions = merge_header_actions(
         guardrail_actions, repair_resp.headers.get("X-Guardrail-Actions")
     )
@@ -187,6 +199,7 @@ async def classify_intent(
                 "tier_used": repair_resp.headers.get("X-Routing-Tier", tier_used),
                 "routing_reason": repair_resp.headers.get("X-Routing-Reason", routing_reason),
                 "guardrail_actions": guardrail_actions,
+                "estimated_cost_usd": round(cost_usd, 8),
             }
 
     # Deterministic keyword fallback for 3B reliability
@@ -198,4 +211,5 @@ async def classify_intent(
         "tier_used": tier_used,
         "routing_reason": f"{routing_reason}+keyword_fallback",
         "guardrail_actions": guardrail_actions,
+        "estimated_cost_usd": round(cost_usd, 8),
     }

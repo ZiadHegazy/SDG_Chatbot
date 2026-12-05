@@ -60,6 +60,7 @@ class RequestMetric:
     tier_used: str
     agent_chosen: str
     guardrail_actions: list[str]
+    estimated_cost_usd: float = 0.0
     error: str | None = None
 
 
@@ -75,15 +76,19 @@ def percentile(values: list[float], pct: float) -> float:
     return ordered[f] + (ordered[c] - ordered[f]) * (k - f)
 
 
-def extract_governance_meta(body: dict[str, Any]) -> tuple[str, str, list[str]]:
-    """Safely extract routing/guardrail metadata whether top-level or nested under debug/metadata."""
+def extract_governance_meta(body: dict[str, Any]) -> tuple[str, str, list[str], float]:
+    """Safely extract routing/guardrail/cost metadata whether top-level or nested under debug/metadata."""
     meta = body.get("debug") or body.get("metadata") or body
     tier = str(meta.get("tier_used") or meta.get("tier") or "unknown")
     agent = str(meta.get("agent_chosen") or meta.get("agent") or "unknown")
     actions = meta.get("guardrail_actions") or []
     if isinstance(actions, str):
         actions = [a.strip() for a in actions.split(",") if a.strip()]
-    return tier, agent, list(actions)
+    try:
+        cost_usd = float(meta.get("estimated_cost_usd") or 0.0)
+    except (TypeError, ValueError):
+        cost_usd = 0.0
+    return tier, agent, list(actions), cost_usd
 
 
 def pick_weighted_scenario() -> tuple[str, str, str]:
@@ -109,7 +114,7 @@ async def send_one(
         resp = await client.post(f"{base_url}/api/chat", json=payload, headers=headers)
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
-        tier, agent, actions = extract_governance_meta(data)
+        tier, agent, actions, cost_usd = extract_governance_meta(data)
 
         if resp.status_code == 200 and scenario == "salary_block" and tier == "unknown":
             tier = "blocked"
@@ -124,6 +129,7 @@ async def send_one(
             tier_used=tier,
             agent_chosen=agent,
             guardrail_actions=actions,
+            estimated_cost_usd=cost_usd,
             error=err,
         )
     except Exception as exc:
@@ -171,6 +177,8 @@ def render_report(all_metrics: list[RequestMetric], total_wall_s: float, args: a
     failed = [m for m in all_metrics if m.status_code == 0 or m.status_code >= 400]
     latencies = [m.latency_ms for m in ok]
     rps = len(all_metrics) / max(total_wall_s, 0.001)
+    total_cost_usd = sum(m.estimated_cost_usd for m in all_metrics)
+    cost_per_1k = (total_cost_usd / max(len(all_metrics), 1)) * 1000.0
 
     summary_text = (
         f"[bold cyan]Target Endpoint:[/] {args.url}/api/chat   "
@@ -184,7 +192,10 @@ def render_report(all_metrics: list[RequestMetric], total_wall_s: float, args: a
         f"p50=[bold]{percentile(latencies, 50):.0f} ms[/] | "
         f"p90=[bold]{percentile(latencies, 90):.0f} ms[/] | "
         f"p95=[bold yellow]{percentile(latencies, 95):.0f} ms[/] | "
-        f"p99=[bold]{percentile(latencies, 99):.0f} ms[/]"
+        f"p99=[bold]{percentile(latencies, 99):.0f} ms[/]\n"
+        f"[bold cyan]Amortized GPU FinOps:[/] "
+        f"Total Cost=[bold green]${total_cost_usd:.6f}[/]   "
+        f"Projected Cost / 1,000 Requests=[bold green]${cost_per_1k:.4f}[/]"
     )
     console.print(
         Panel(
@@ -262,18 +273,21 @@ def render_report(all_metrics: list[RequestMetric], total_wall_s: float, args: a
     gov_table.add_column("Routing Tier", style="bold")
     gov_table.add_column("Requests", justify="right")
     gov_table.add_column("Share", justify="right")
+    gov_table.add_column("Total Cost ($)", justify="right", style="green")
     gov_table.add_column("Guardrail Events Triggered", style="yellow")
 
     tier_counts = Counter(m.tier_used for m in all_metrics)
+    tier_costs: dict[str, float] = defaultdict(float)
     tier_guards: dict[str, Counter[str]] = defaultdict(Counter)
     for m in all_metrics:
+        tier_costs[m.tier_used] += m.estimated_cost_usd
         for act in m.guardrail_actions:
             tier_guards[m.tier_used][act] += 1
 
     for tier, count in tier_counts.most_common():
         share = f"{(count / max(len(all_metrics), 1)) * 100:.1f}%"
         g_summary = ", ".join(f"{k} ({v})" for k, v in tier_guards[tier].items()) or "none (clean)"
-        gov_table.add_row(tier, str(count), share, g_summary)
+        gov_table.add_row(tier, str(count), share, f"${tier_costs[tier]:.6f}", g_summary)
     console.print(gov_table)
 
     buckets = [

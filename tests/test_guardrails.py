@@ -17,13 +17,18 @@ API_DIR = Path(__file__).resolve().parents[1] / "services" / "api"
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
-from gateway.config import GatewaySettings, get_settings  # noqa: E402
+from gateway.config import (  # noqa: E402
+    GatewaySettings,
+    calculate_request_cost_usd,
+    get_settings,
+)
 from gateway.guardrails import (  # noqa: E402
     is_salary_inquiry,
     luhn_check,
     redact_pii,
     scrub_completion_payload,
 )
+from gateway.langfuse_client import emit_langfuse_trace  # noqa: E402
 from gateway.main import app  # noqa: E402
 from gateway.routing import resolve_routing  # noqa: E402
 from shared.logging import ZeroPiiJsonFormatter, set_request_id  # noqa: E402
@@ -259,6 +264,7 @@ def test_gateway_end_to_end_guardrails_and_fail_closed(monkeypatch: pytest.Monke
             assert r_sal.status_code == 200
             assert r_sal.headers["X-Routing-Tier"] == "blocked"
             assert r_sal.headers["X-Guardrail-Actions"] == "salary_block"
+            assert r_sal.headers["X-Estimated-Cost-USD"] == "0.00000000"
             assert len(upstream_calls) == 0
 
             # 4. Clean general query -> external
@@ -273,6 +279,7 @@ def test_gateway_end_to_end_guardrails_and_fail_closed(monkeypatch: pytest.Monke
             assert r_gen.status_code == 200
             assert r_gen.headers["X-Routing-Tier"] == "external"
             assert upstream_calls[-1]["model"] == "telconova-external"
+            assert float(r_gen.headers["X-Estimated-Cost-USD"]) == pytest.approx(0.00000216)
 
             # 5. Input PII -> upgraded to trusted, masked before upstream, output PII also masked
             r_pii = client.post(
@@ -290,6 +297,7 @@ def test_gateway_end_to_end_guardrails_and_fail_closed(monkeypatch: pytest.Monke
             )
             assert r_pii.status_code == 200
             assert r_pii.headers["X-Routing-Tier"] == "trusted"
+            assert float(r_pii.headers["X-Estimated-Cost-USD"]) == pytest.approx(0.00000432)
             sent_text = upstream_calls[-1]["messages"][0]["content"]
             assert "+20 100 123 4567" not in sent_text
             assert "4532015112830366" not in sent_text
@@ -312,6 +320,7 @@ def test_gateway_end_to_end_guardrails_and_fail_closed(monkeypatch: pytest.Monke
             )
             assert r_fail.status_code == 503
             assert r_fail.headers["X-Routing-Tier"] == "trusted"
+            assert r_fail.headers["X-Estimated-Cost-USD"] == "0.00000000"
             # Only 1 call attempted (to telconova-trusted), zero fallback calls to external
             assert len(upstream_calls) == before_count + 1
             assert upstream_calls[-1]["model"] == "telconova-trusted"
@@ -324,6 +333,7 @@ def test_gateway_end_to_end_guardrails_and_fail_closed(monkeypatch: pytest.Monke
                 "telconova_llm_tokens_total",
                 "telconova_llm_latency_seconds",
                 "telconova_llm_ttft_seconds",
+                "telconova_llm_estimated_cost_usd_total",
                 "telconova_guardrail_events_total",
                 "telconova_routing_decisions_total",
                 "telconova_gateway_errors_total",
@@ -356,3 +366,74 @@ def test_scrub_completion_payload_tool_args() -> None:
     scrubbed, detected = scrub_completion_payload(payload)
     assert detected == ["iban"]
     assert "[IBAN]" in scrubbed["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"]
+
+
+@pytest.mark.asyncio
+async def test_calculate_request_cost_usd_and_langfuse_cost_details(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = GatewaySettings(
+        gateway_client_keys="test:unit",
+        litellm_url="http://litellm.mock",
+        litellm_master_key="sk-mock",
+        trusted_input_cost_per_1m=0.12,
+        trusted_output_cost_per_1m=0.36,
+        external_input_cost_per_1m=0.06,
+        external_output_cost_per_1m=0.18,
+    )
+    assert calculate_request_cost_usd("trusted", 1_000_000, 500_000, settings=cfg) == (
+        0.12,
+        0.18,
+        0.30,
+    )
+    assert calculate_request_cost_usd("external", 500_000, 1_000_000, settings=cfg) == (
+        0.03,
+        0.18,
+        0.21,
+    )
+    assert calculate_request_cost_usd("blocked", 1000, 500, settings=cfg) == (0.0, 0.0, 0.0)
+
+    captured_payloads: list[dict] = []
+
+    def mock_langfuse(request: httpx.Request) -> httpx.Response:
+        captured_payloads.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(207, json={"successes": []})
+
+    orig_async_client = httpx.AsyncClient
+
+    class DummyAsyncClient:
+        def __init__(self, *args, **kwargs):
+            self._inner = orig_async_client(transport=httpx.MockTransport(mock_langfuse))
+
+        async def __aenter__(self):
+            return await self._inner.__aenter__()
+
+        async def __aexit__(self, *exc):
+            return await self._inner.__aexit__(*exc)
+
+    monkeypatch.setattr("gateway.langfuse_client.httpx.AsyncClient", DummyAsyncClient)
+
+    await emit_langfuse_trace(
+        langfuse_host="http://langfuse.mock",
+        public_key="pk-mock",
+        secret_key="sk-mock",
+        request_id="req-cost-1",
+        client_id="unit-tester",
+        model_alias="telconova-trusted",
+        upstream_model="telconova-trusted",
+        tier="trusted",
+        routing_reason="customer_data_header",
+        guardrail_actions=[],
+        scrubbed_input=[{"role": "user", "content": "Show bill"}],
+        scrubbed_output="Balance is $68.50",
+        usage={"prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 1500},
+        cost_details=(0.00012, 0.00018, 0.0003),
+        start_iso="2026-12-05T00:00:00+00:00",
+        end_iso="2026-12-05T00:00:01+00:00",
+    )
+
+    assert len(captured_payloads) == 1
+    gen_body = captured_payloads[0]["batch"][1]["body"]
+    assert gen_body["usage"]["unit"] == "TOKENS"
+    assert gen_body["costDetails"] == {"input": 0.00012, "output": 0.00018, "total": 0.0003}
+    assert captured_payloads[0]["batch"][0]["body"]["metadata"]["estimated_cost_usd"] == 0.0003

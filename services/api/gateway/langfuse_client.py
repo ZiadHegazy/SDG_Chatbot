@@ -33,6 +33,7 @@ async def emit_langfuse_trace(
     scrubbed_input: list[dict[str, Any]],
     scrubbed_output: str | None,
     usage: dict[str, Any] | None,
+    cost_details: tuple[float, float, float] | None = None,
     start_iso: str,
     end_iso: str,
 ) -> None:
@@ -44,12 +45,18 @@ async def emit_langfuse_trace(
     url = f"{langfuse_host.rstrip('/')}/api/public/ingestion"
     now_iso = datetime.now(timezone.utc).isoformat()
 
+    prompt_tokens = int((usage or {}).get("prompt_tokens") or 0)
+    completion_tokens = int((usage or {}).get("completion_tokens") or 0)
+    total_tokens = int((usage or {}).get("total_tokens") or (prompt_tokens + completion_tokens))
+    in_cost, out_cost, tot_cost = cost_details or (0.0, 0.0, 0.0)
+
     metadata = {
         "client_id": client_id,
         "model_alias": model_alias,
         "tier": tier,
         "routing_reason": routing_reason,
         "guardrail_actions": guardrail_actions,
+        "estimated_cost_usd": tot_cost,
     }
 
     batch: list[dict[str, Any]] = [
@@ -81,9 +88,15 @@ async def emit_langfuse_trace(
                 "input": scrubbed_input,
                 "output": scrubbed_output,
                 "usage": {
-                    "input": int((usage or {}).get("prompt_tokens") or 0),
-                    "output": int((usage or {}).get("completion_tokens") or 0),
-                    "total": int((usage or {}).get("total_tokens") or 0),
+                    "input": prompt_tokens,
+                    "output": completion_tokens,
+                    "total": total_tokens,
+                    "unit": "TOKENS",
+                },
+                "costDetails": {
+                    "input": in_cost,
+                    "output": out_cost,
+                    "total": tot_cost,
                 },
                 "metadata": metadata,
             },

@@ -88,7 +88,11 @@ async def test_orchestrator_state_graph_routes_billing_and_off_topic() -> None:
             route = "billing" if "bill" in user_msg.lower() else "off_topic"
             return httpx.Response(
                 200,
-                headers={"X-Routing-Tier": "external", "X-Routing-Reason": "clean_general_query"},
+                headers={
+                    "X-Routing-Tier": "external",
+                    "X-Routing-Reason": "clean_general_query",
+                    "X-Estimated-Cost-USD": "0.00001000",
+                },
                 json={
                     "choices": [
                         {"message": {"role": "assistant", "content": json.dumps({"route": route})}}
@@ -100,7 +104,11 @@ async def test_orchestrator_state_graph_routes_billing_and_off_topic() -> None:
         if body.get("tools"):
             return httpx.Response(
                 200,
-                headers={"X-Routing-Tier": "trusted", "X-Routing-Reason": "customer_data_header"},
+                headers={
+                    "X-Routing-Tier": "trusted",
+                    "X-Routing-Reason": "customer_data_header",
+                    "X-Estimated-Cost-USD": "0.00010000",
+                },
                 json={
                     "choices": [
                         {
@@ -123,7 +131,11 @@ async def test_orchestrator_state_graph_routes_billing_and_off_topic() -> None:
         # Billing agent final synthesis pass
         return httpx.Response(
             200,
-            headers={"X-Routing-Tier": "trusted", "X-Routing-Reason": "customer_data_header"},
+            headers={
+                "X-Routing-Tier": "trusted",
+                "X-Routing-Reason": "customer_data_header",
+                "X-Estimated-Cost-USD": "0.00020000",
+            },
             json={
                 "choices": [
                     {
@@ -150,6 +162,7 @@ async def test_orchestrator_state_graph_routes_billing_and_off_topic() -> None:
         assert res_bill.debug.agent_chosen == "billing_agent"
         assert res_bill.debug.tool_called == "get_bill"
         assert res_bill.debug.tier_used == "trusted"
+        assert res_bill.debug.estimated_cost_usd == pytest.approx(0.00031)
         assert "$68.50" in res_bill.answer
 
         before = len(observed_calls)
@@ -158,5 +171,6 @@ async def test_orchestrator_state_graph_routes_billing_and_off_topic() -> None:
         )
         assert res_off.debug.agent_chosen == "off_topic_guard"
         assert res_off.debug.tool_called is None
+        assert res_off.debug.estimated_cost_usd == pytest.approx(0.00001)
         # Only classifier call made; 0 extra LLM calls for off-topic
         assert len(observed_calls) == before + 1

@@ -15,7 +15,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, 
 from fastapi.responses import JSONResponse, PlainTextResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from gateway.config import GatewaySettings, get_settings
+from gateway.config import GatewaySettings, calculate_request_cost_usd, get_settings
 from gateway.guardrails import (
     SALARY_REFUSAL_MESSAGE,
     check_messages_for_salary_block,
@@ -26,6 +26,7 @@ from gateway.langfuse_client import emit_langfuse_trace
 from gateway.metrics import (
     GATEWAY_ERRORS_TOTAL,
     GUARDRAIL_EVENTS_TOTAL,
+    LLM_ESTIMATED_COST_USD_TOTAL,
     LLM_LATENCY_SECONDS,
     LLM_REQUESTS_TOTAL,
     LLM_TOKENS_TOTAL,
@@ -204,6 +205,7 @@ async def chat_completions(
                     scrubbed_input=[{"role": "system", "content": "[REDACTED_POLICY_BLOCK]"}],
                     scrubbed_output=SALARY_REFUSAL_MESSAGE,
                     usage={"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                    cost_details=(0.0, 0.0, 0.0),
                     start_iso=start_iso,
                     end_iso=datetime.now(timezone.utc).isoformat(),
                 )
@@ -216,6 +218,7 @@ async def chat_completions(
                 "X-Routing-Tier": "blocked",
                 "X-Routing-Reason": "salary_policy_block",
                 "X-Guardrail-Actions": "salary_block",
+                "X-Estimated-Cost-USD": "0.00000000",
             },
         )
 
@@ -320,6 +323,7 @@ async def chat_completions(
                 "X-Routing-Tier": decision.tier,
                 "X-Routing-Reason": decision.reason,
                 "X-Guardrail-Actions": ",".join(guardrail_actions) if guardrail_actions else "none",
+                "X-Estimated-Cost-USD": "0.00000000",
             },
         )
     except httpx.RequestError as exc:
@@ -345,6 +349,7 @@ async def chat_completions(
                 "X-Routing-Tier": decision.tier,
                 "X-Routing-Reason": decision.reason,
                 "X-Guardrail-Actions": ",".join(guardrail_actions) if guardrail_actions else "none",
+                "X-Estimated-Cost-USD": "0.00000000",
             },
         )
 
@@ -374,6 +379,7 @@ async def chat_completions(
                 "X-Routing-Tier": decision.tier,
                 "X-Routing-Reason": decision.reason,
                 "X-Guardrail-Actions": ",".join(guardrail_actions) if guardrail_actions else "none",
+                "X-Estimated-Cost-USD": "0.00000000",
             },
         )
 
@@ -453,6 +459,17 @@ async def chat_completions(
     if completion_tokens > 0:
         LLM_TOKENS_TOTAL.labels(tier=decision.tier, token_type="completion").inc(completion_tokens)
 
+    in_cost, out_cost, tot_cost = calculate_request_cost_usd(
+        decision.tier,
+        prompt_tokens,
+        completion_tokens,
+        settings=settings,
+    )
+    if tot_cost > 0:
+        LLM_ESTIMATED_COST_USD_TOTAL.labels(
+            tier=decision.tier, model_alias=body.model
+        ).inc(tot_cost)
+
     if settings.langfuse_host and settings.langfuse_public_key and settings.langfuse_secret_key:
         first_choice_msg = (
             (scrubbed_response.get("choices") or [{}])[0].get("message", {}).get("content")
@@ -472,6 +489,7 @@ async def chat_completions(
                 scrubbed_input=[m.model_dump(exclude_none=True) for m in scrubbed_messages],
                 scrubbed_output=first_choice_msg,
                 usage=usage,
+                cost_details=(in_cost, out_cost, tot_cost),
                 start_iso=start_iso,
                 end_iso=datetime.now(timezone.utc).isoformat(),
             )
@@ -485,5 +503,6 @@ async def chat_completions(
             "X-Routing-Tier": decision.tier,
             "X-Routing-Reason": decision.reason,
             "X-Guardrail-Actions": ",".join(guardrail_actions) if guardrail_actions else "none",
+            "X-Estimated-Cost-USD": f"{tot_cost:.8f}",
         },
     )

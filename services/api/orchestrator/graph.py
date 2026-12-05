@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 from fastapi import HTTPException, status
 
-from orchestrator.classifier import classify_intent, merge_header_actions
+from orchestrator.classifier import classify_intent, merge_header_actions, parse_cost_header
 from orchestrator.config import OrchestratorSettings
 from orchestrator.tools import BILLING_TOOLS, PLANS_TOOLS, SessionLockedToolExecutor
 from shared.logging import get_logger
@@ -147,7 +147,7 @@ async def _run_tool_agent(
     tools: list[dict[str, Any]],
     executor: SessionLockedToolExecutor,
     guardrail_actions: list[str],
-) -> tuple[str, str | None, str, str]:
+) -> tuple[str, str | None, str, str, float]:
     """Execute a trusted-tier tool-using agent (Billing or Plans & Limits)."""
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt},
@@ -234,10 +234,11 @@ async def _run_tool_agent(
     merge_header_actions(guardrail_actions, resp2.headers.get("X-Guardrail-Actions"))
     tier_used = resp2.headers.get("X-Routing-Tier", tier_used)
     routing_reason = resp2.headers.get("X-Routing-Reason", routing_reason)
+    agent_cost_usd = parse_cost_header(resp1.headers) + parse_cost_header(resp2.headers)
     final_answer = (
         (resp2.json().get("choices") or [{}])[0].get("message", {}).get("content") or ""
     )
-    return final_answer, ",".join(called_names), tier_used, routing_reason
+    return final_answer, ",".join(called_names), tier_used, routing_reason, agent_cost_usd
 
 
 async def run_orchestrator_workflow(
@@ -290,6 +291,7 @@ async def run_orchestrator_workflow(
         ) from exc
 
     guardrail_actions: list[str] = list(cls_result["guardrail_actions"])
+    cls_cost_usd = float(cls_result.get("estimated_cost_usd") or 0.0)
     route = cls_result["route"]
 
     # Salary block short-circuit from Gateway
@@ -305,6 +307,7 @@ async def run_orchestrator_workflow(
                 "tier": "blocked",
                 "reason": cls_result["routing_reason"],
                 "latency_ms": latency_ms,
+                "estimated_cost_usd": 0.0,
             },
         )
         return OrchestratorChatResponse(
@@ -318,12 +321,14 @@ async def run_orchestrator_workflow(
                 routing_reason=cls_result["routing_reason"],
                 guardrail_actions=guardrail_actions,
                 latency_ms=latency_ms,
+                estimated_cost_usd=0.0,
             ),
         )
 
     # Edge: off_topic -> immediate polite refusal, 0 extra LLM calls
     if route == "off_topic":
         latency_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+        total_cost_usd = round(cls_cost_usd, 8)
         logger.info(
             "Orchestrator turn rejected as off-topic",
             extra={
@@ -334,6 +339,7 @@ async def run_orchestrator_workflow(
                 "tier": cls_result["tier_used"],
                 "reason": "off_topic_refusal",
                 "latency_ms": latency_ms,
+                "estimated_cost_usd": total_cost_usd,
             },
         )
         return OrchestratorChatResponse(
@@ -347,12 +353,13 @@ async def run_orchestrator_workflow(
                 routing_reason="off_topic_refusal",
                 guardrail_actions=guardrail_actions,
                 latency_ms=latency_ms,
+                estimated_cost_usd=total_cost_usd,
             ),
         )
 
     # Edge: billing -> Billing Agent (telconova-trusted, X-Has-Customer-Data: true)
     if route == "billing":
-        answer, tool_called, tier_used, routing_reason = await _run_tool_agent(
+        answer, tool_called, tier_used, routing_reason, agent_cost_usd = await _run_tool_agent(
             http_client=http_client,
             settings=settings,
             request_id=request_id,
@@ -368,7 +375,7 @@ async def run_orchestrator_workflow(
 
     # Edge: plans_limits -> Plans & Limits Agent (telconova-trusted, X-Has-Customer-Data: true)
     elif route == "plans_limits":
-        answer, tool_called, tier_used, routing_reason = await _run_tool_agent(
+        answer, tool_called, tier_used, routing_reason, agent_cost_usd = await _run_tool_agent(
             http_client=http_client,
             settings=settings,
             request_id=request_id,
@@ -399,6 +406,7 @@ async def run_orchestrator_workflow(
         merge_header_actions(guardrail_actions, resp_gen.headers.get("X-Guardrail-Actions"))
         tier_used = resp_gen.headers.get("X-Routing-Tier", "external")
         routing_reason = resp_gen.headers.get("X-Routing-Reason", "clean_general_query")
+        agent_cost_usd = parse_cost_header(resp_gen.headers)
         answer = (
             (resp_gen.json().get("choices") or [{}])[0].get("message", {}).get("content") or ""
         )
@@ -406,6 +414,7 @@ async def run_orchestrator_workflow(
         tool_called = None
         model_alias = "telconova-general"
 
+    total_cost_usd = round(cls_cost_usd + agent_cost_usd, 8)
     latency_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
     logger.info(
         "Orchestrator turn completed",
@@ -418,6 +427,7 @@ async def run_orchestrator_workflow(
             "tier": tier_used,
             "reason": routing_reason,
             "latency_ms": latency_ms,
+            "estimated_cost_usd": total_cost_usd,
         },
     )
     return OrchestratorChatResponse(
@@ -431,5 +441,6 @@ async def run_orchestrator_workflow(
             routing_reason=routing_reason,
             guardrail_actions=guardrail_actions,
             latency_ms=latency_ms,
+            estimated_cost_usd=total_cost_usd,
         ),
     )

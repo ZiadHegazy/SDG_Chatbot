@@ -47,6 +47,7 @@ class DebugMetadata(BaseModel):
     routing_reason: str
     guardrail_actions: list[str] = Field(default_factory=list)
     latency_ms: float
+    estimated_cost_usd: float = 0.0
 
 
 class OrchestratorChatResponse(BaseModel):
