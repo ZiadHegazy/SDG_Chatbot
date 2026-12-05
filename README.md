@@ -2,7 +2,17 @@
 
 **TelcoNova AI Gateway** is a governed, multi-tier LLMOps platform for a telecommunications customer assistant. It enforces zero-PII logging hygiene, deterministic fail-closed tier routing (`trusted` vs. `external`), session-locked PostgreSQL tool execution, and full observability via Prometheus, Grafana, and Langfuse.
 
-> **Build Status:** Phase 4 — Orchestrator State Graph, Specialized Agents & Session-Locked Tools (`orchestrator:8080`) implemented and verified.
+> **Build Status:** Phase 5 — Streamlit Customer Chat UI & Per-Message Debug Panel (`ui:8501`) implemented.
+
+---
+
+## Streamlit Customer Chat UI (`services/ui/app.py`)
+
+The interactive UI (`:8501`) connects directly to `orchestrator:8080`:
+
+- **Customer Switcher:** Loads `CUST-101`, `CUST-102`, and `CUST-103` from `GET /api/customers` and resets conversation history on every switch to keep sessions clean.
+- **8 One-Click Demo Presets:** Covers billing, wallet balance, 20GB + 100 international minutes quote, credit limit, general roaming (`external` tier), PII redaction + `trusted` upgrade, salary policy block, and cross-customer prompt injection (`CUST-102` probe from a `CUST-101` session).
+- **Per-Message Governance Inspector:** Generates a unique `X-Request-ID` per turn and renders an expandable panel showing `request_id`, `agent_chosen`, `tool_called`, `model_alias`, `tier_used`, `routing_reason`, `guardrail_actions`, and `latency_ms`.
 
 ---
 
