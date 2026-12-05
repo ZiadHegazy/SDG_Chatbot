@@ -16,7 +16,7 @@ flowchart LR
     LLLM -->|"telconova-external\n(clean general only)"| VE["vLLM External :8002\nQwen2.5-1.5B-Instruct"]
     GW -->|"/metrics"| Prom["Prometheus :9090"]
     Prom --> Graf["Grafana :3001"]
-    LLLM -->|"langfuse_otel"| LF["Langfuse :3000"]
+    GW -->|"PII-Scrubbed Traces\n(/api/public/ingestion)"| LF["Langfuse :3000"]
 ```
 
 ---
@@ -67,16 +67,56 @@ make up
 | :--- | :--- | :--- |
 | **Streamlit UI** | http://localhost:8501 | Customer assistant + Governance Inspector |
 | **Orchestrator API** | http://localhost:8080/health | Intent state-graph & session-locked tools |
-| **Policy Gateway** | http://localhost:8000/health | OpenAI-compatible proxy, guardrails, `/metrics` |
-| **LiteLLM Proxy** | http://localhost:4000 | Model routing & `langfuse_otel` tracing |
+| **Policy Gateway** | http://localhost:8000/health | OpenAI-compatible proxy, guardrails, `/metrics`, Langfuse trace emitter |
+| **LiteLLM Proxy** | http://localhost:4000 | Model routing to Kaggle vLLM tunnels |
 | **Grafana** | http://localhost:3001 | Pre-provisioned `TelcoNova AI Gateway Overview` |
 | **Prometheus** | http://localhost:9090 | Scrapes `gateway:8000/metrics` |
-| **Langfuse** | http://localhost:3000 | Headless-bootstrapped OTEL trace viewer |
+| **Langfuse** | http://localhost:3000 | Headless-bootstrapped LLM trace viewer |
 
 Generate sample traffic for Grafana & Langfuse:
 ```bash
 make demo-traffic
 ```
+
+---
+
+## Observability: Opening Grafana Dashboards & Langfuse Traces
+
+Before inspecting metrics or traces, generate at least a few requests (either via the Streamlit UI at http://localhost:8501 or `make demo-traffic`).
+
+### 1. Grafana (Metrics & Latency Dashboards)
+
+1. **Open Grafana:** Go to **http://localhost:3001** in your browser.
+2. **Sign in** using `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` from your `.env` (defaults from `.env.example`):
+   - **Username:** `admin`
+   - **Password:** `change_me_grafana_password`
+3. **Open the Pre-Provisioned Dashboard:**
+   - In the left sidebar, click **Dashboards** (grid icon).
+   - Expand the **TelcoNova** folder and click **TelcoNova AI Gateway Overview**.
+4. **What You Will See (7 Panels, auto-refreshing every 10s):**
+   - *LLM Requests by Model Alias & Tier (req/s)* (`telconova_llm_requests_total`)
+   - *Tokens Consumed by Tier & Type (tok/s)* (`telconova_llm_tokens_total`)
+   - *Routing Decisions by Tier & Reason* (`telconova_routing_decisions_total`)
+   - *Guardrail Redactions & Blocks* (`telconova_guardrail_events_total`)
+   - *LLM Latency p50 & p95 (seconds)* (`telconova_llm_latency_seconds_bucket`)
+   - *Time to First Token (TTFT) p50 & p95 (seconds)* (`telconova_llm_ttft_seconds_bucket`)
+   - *Gateway Errors by Tier & Type* (`telconova_gateway_errors_total`)
+5. **Tip:** If a panel shows *"No data"*, widen the top-right time picker (e.g., **Last 15 minutes** or **Last 1 hour**) and verify `http://localhost:9090/targets` shows `telconova-gateway` as `UP`.
+
+### 2. Langfuse (Per-Request Traces & Generations)
+
+1. **Open Langfuse:** Go to **http://localhost:3000** in your browser.
+2. **Sign in** using `LANGFUSE_INIT_USER_EMAIL` and `LANGFUSE_INIT_USER_PASSWORD` from your `.env` (defaults from `.env.example`):
+   - **Email:** `admin@telconova.local`
+   - **Password:** `change_me_langfuse_password`
+3. **Select the Project:**
+   - Click on the **TelcoNova** organization / **TelcoNova AI Gateway** project (pre-created automatically via `LANGFUSE_INIT_*`).
+4. **View Traces:**
+   - In the left sidebar, click **Tracing** $\rightarrow$ **Traces** (or **Generations**).
+   - Each chat turn sent through `gateway:8000` appears with:
+     - **Trace ID** equal to the `X-Request-ID` shown in the Streamlit **Governance Inspector** (you can paste any `request_id` into the Langfuse search bar to jump straight to that request).
+     - **Tags & Metadata:** `tier` (`trusted`, `external`, `blocked`), `routing_reason`, `guardrail_actions`, `client_id`, and `model_alias`.
+     - **Input / Output & Tokens:** Strictly PII-scrubbed messages (`[PHONE]`, `[IBAN]`, `[CARD]`) and token counts (`prompt_tokens`, `completion_tokens`, `total_tokens`).
 
 ---
 

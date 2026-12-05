@@ -28,6 +28,7 @@ services:
     ports:
       - "3000:3000"
     environment:
+      HOSTNAME: "0.0.0.0"
       DATABASE_URL: ${LANGFUSE_DATABASE_URL:-postgresql://telconova:change_me_postgres_password@postgres:5432/langfuse}
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-change_me_nextauth_secret_minimum_32_chars}
       NEXTAUTH_URL: http://localhost:3000
@@ -64,15 +65,10 @@ services:
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-telconova-litellm-change-me}
       LITELLM_DATABASE_URL: ${LITELLM_DATABASE_URL:-postgresql://telconova:change_me_postgres_password@postgres:5432/litellm}
-      LITELLM_OTEL_V2: ${LITELLM_OTEL_V2:-true}
       TRUSTED_VLLM_URL: ${TRUSTED_VLLM_URL:-http://vllm-trusted:8001/v1}
       VLLM_TRUSTED_KEY: ${VLLM_TRUSTED_KEY:-EMPTY}
       EXTERNAL_VLLM_URL: ${EXTERNAL_VLLM_URL:-http://vllm-external:8002/v1}
       VLLM_EXTERNAL_KEY: ${VLLM_EXTERNAL_KEY:-EMPTY}
-      LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse:3000}
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-telconova-change-me}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-telconova-change-me}
-      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://langfuse:3000/api/public/otel}
     healthcheck:
       test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)\""]
       interval: 10s
@@ -97,6 +93,9 @@ services:
       LITELLM_URL: ${LITELLM_URL:-http://litellm:4000}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-telconova-litellm-change-me}
       GATEWAY_REQUEST_TIMEOUT_SECONDS: ${GATEWAY_REQUEST_TIMEOUT_SECONDS:-120}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse:3000}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-telconova-change-me}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-telconova-change-me}
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/health || exit 1"]
       interval: 10s

@@ -35,8 +35,8 @@ litellm_settings:
   num_retries: 0
   fallbacks: []
   request_timeout: 120
-  callbacks:
-    - langfuse_otel
+  # Note: Tracing is emitted via Langfuse v2 `/api/public/ingestion` from gateway:8000
+  # (langfuse/langfuse:2 does not expose Langfuse v3's `/api/public/otel` endpoint).
   set_verbose: false
 
 router_settings:

@@ -17,6 +17,9 @@ class GatewaySettings(BaseSettings):
     litellm_master_key: str = "sk-telconova-litellm-change-me"
     gateway_request_timeout_seconds: float = 120.0
     log_level: str = "INFO"
+    langfuse_host: str = ""
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
 
     def parse_client_keys(self) -> dict[str, str]:
         """Parse GATEWAY_CLIENT_KEYS into a {api_key: client_id} mapping."""

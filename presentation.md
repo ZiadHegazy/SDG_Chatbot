@@ -31,7 +31,7 @@ flowchart LR
     CF -->|"port 8001"| VT["vLLM Trusted\nQwen2.5-3B-Instruct"]
     CF -->|"port 8002"| VE["vLLM External\nQwen2.5-1.5B-Instruct"]
     GW -->|"/metrics"| Prom["Prometheus :9090\n-> Grafana :3001"]
-    LLLM -->|"langfuse_otel"| LF["Langfuse :3000"]
+    GW -->|"PII-Scrubbed Traces\n(/api/public/ingestion)"| LF["Langfuse :3000"]
 ```
 
 **Data Layer Isolation (`db/init.sql`):**
@@ -88,14 +88,14 @@ flowchart TD
 flowchart LR
     UI["UI / Client\nX-Request-ID"] --> Orch["Orchestrator :8080"]
     Orch -->|"X-Request-ID"| GW["Gateway :8000"]
-    GW -->|"trace_id = request_id"| LLLM["LiteLLM :4000"]
-    LLLM -->|"OTLP (LITELLM_OTEL_V2=true)"| LF["Langfuse :3000"]
+    GW -->|"Scrubbed Trace\n(/api/public/ingestion)"| LF["Langfuse :3000"]
+    GW -->|"Routed Model Alias"| LLLM["LiteLLM :4000"]
     GW -->|"/metrics"| Prom["Prometheus :9090"]
     Prom --> Graf["Grafana :3001\nTelcoNova Overview"]
 ```
 
 - **Prometheus + Pre-Provisioned Grafana (`:3001`):** Tracks `telconova_llm_requests_total`, `telconova_llm_tokens_total`, `telconova_routing_decisions_total`, `telconova_guardrail_events_total`, `telconova_gateway_errors_total`, and `p50`/`p95` histograms for Latency & TTFT.
-- **Langfuse (`langfuse/langfuse:2`):** Headless bootstrap via `LANGFUSE_INIT_*` environment variables; `X-Request-ID` links UI debug panels directly to LiteLLM OTEL traces.
+- **Langfuse (`langfuse/langfuse:2`):** Headless bootstrap via `LANGFUSE_INIT_*` environment variables; `gateway:8000` emits PII-scrubbed traces keyed by `X-Request-ID` to `/api/public/ingestion` so UI debug panels link 1:1 to Langfuse traces.
 
 ---
 

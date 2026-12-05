@@ -217,6 +217,7 @@ def test_gateway_end_to_end_guardrails_and_fail_closed(monkeypatch: pytest.Monke
         gateway_client_keys="test-client-key:unit-tester",
         litellm_url="http://litellm.mock",
         litellm_master_key="sk-mock",
+        langfuse_host="",
     )
     app.dependency_overrides[get_settings] = lambda: test_settings
 

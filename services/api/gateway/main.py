@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
@@ -20,6 +22,7 @@ from gateway.guardrails import (
     scrub_completion_payload,
     scrub_messages,
 )
+from gateway.langfuse_client import emit_langfuse_trace
 from gateway.metrics import (
     GATEWAY_ERRORS_TOTAL,
     GUARDRAIL_EVENTS_TOTAL,
@@ -142,6 +145,8 @@ async def chat_completions(
     request_id = (x_request_id or "").strip() or str(uuid.uuid4())
     set_request_id(request_id)
     start_time = time.perf_counter()
+    start_iso = datetime.now(timezone.utc).isoformat()
+    http_client: httpx.AsyncClient = request.app.state.http_client
 
     if body.model not in ALLOWED_CLIENT_ALIASES:
         GATEWAY_ERRORS_TOTAL.labels(tier="none", error_type="invalid_model_alias").inc()
@@ -183,6 +188,26 @@ async def chat_completions(
                 "reason": "salary_policy_block",
             },
         )
+        if settings.langfuse_host and settings.langfuse_public_key and settings.langfuse_secret_key:
+            asyncio.create_task(
+                emit_langfuse_trace(
+                    settings.langfuse_host,
+                    settings.langfuse_public_key,
+                    settings.langfuse_secret_key,
+                    request_id=request_id,
+                    client_id=client_id,
+                    model_alias=body.model,
+                    upstream_model="policy-guardrail",
+                    tier="blocked",
+                    routing_reason="salary_policy_block",
+                    guardrail_actions=["salary_block"],
+                    scrubbed_input=[{"role": "system", "content": "[REDACTED_POLICY_BLOCK]"}],
+                    scrubbed_output=SALARY_REFUSAL_MESSAGE,
+                    usage={"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                    start_iso=start_iso,
+                    end_iso=datetime.now(timezone.utc).isoformat(),
+                )
+            )
         return JSONResponse(
             status_code=status.HTTP_200_OK,
             content=_build_refusal_response(request_id),
@@ -264,7 +289,6 @@ async def chat_completions(
         "X-Request-ID": request_id,
     }
 
-    http_client: httpx.AsyncClient = request.app.state.http_client
     try:
         async with http_client.stream(
             "POST", upstream_url, json=upstream_payload, headers=upstream_headers
@@ -410,6 +434,30 @@ async def chat_completions(
         LLM_TOKENS_TOTAL.labels(tier=decision.tier, token_type="prompt").inc(prompt_tokens)
     if completion_tokens > 0:
         LLM_TOKENS_TOTAL.labels(tier=decision.tier, token_type="completion").inc(completion_tokens)
+
+    if settings.langfuse_host and settings.langfuse_public_key and settings.langfuse_secret_key:
+        first_choice_msg = (
+            (scrubbed_response.get("choices") or [{}])[0].get("message", {}).get("content")
+        )
+        asyncio.create_task(
+            emit_langfuse_trace(
+                settings.langfuse_host,
+                settings.langfuse_public_key,
+                settings.langfuse_secret_key,
+                request_id=request_id,
+                client_id=client_id,
+                model_alias=body.model,
+                upstream_model=decision.litellm_model,
+                tier=decision.tier,
+                routing_reason=decision.reason,
+                guardrail_actions=guardrail_actions,
+                scrubbed_input=[m.model_dump(exclude_none=True) for m in scrubbed_messages],
+                scrubbed_output=first_choice_msg,
+                usage=usage,
+                start_iso=start_iso,
+                end_iso=datetime.now(timezone.utc).isoformat(),
+            )
+        )
 
     return JSONResponse(
         status_code=status.HTTP_200_OK,
