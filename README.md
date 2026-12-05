@@ -2,7 +2,29 @@
 
 **TelcoNova AI Gateway** is a governed, multi-tier LLMOps platform for a telecommunications customer assistant. It enforces zero-PII logging hygiene, deterministic fail-closed tier routing (`trusted` vs. `external`), session-locked PostgreSQL tool execution, and full observability via Prometheus, Grafana, and Langfuse.
 
-> **Build Status:** Phase 1 — Repository Foundation, Environment Template & PostgreSQL Schema.
+> **Build Status:** Phase 2 — Dual-vLLM Serving Assets (GCP Persistent Docker + Colab/Kaggle Backup) & LiteLLM Config.
+
+---
+
+## Model Choices & vLLM Flag Justification
+
+Both tiers run open-weight Qwen2.5 Instruct models ($\le 3\text{B}$ parameters) so they fit comfortably together on a single 16 GB T4 or 24 GB L4 GPU (`0.50 + 0.35 = 0.85` total VRAM allocation):
+
+| Tier | Model | Port | Key vLLM Flags & Rationale |
+| :--- | :--- | :--- | :--- |
+| `trusted` | `Qwen/Qwen2.5-3B-Instruct` | `8001` | `--dtype half --gpu-memory-utilization 0.50 --max-model-len 4096 --max-num-seqs 16 --enable-auto-tool-choice --tool-call-parser hermes` — Strong structured-output and Hermes-style tool-calling support for Billing & Plans agents while reserving 50% VRAM. |
+| `external` | `Qwen/Qwen2.5-1.5B-Instruct` | `8002` | `--dtype half --gpu-memory-utilization 0.35 --max-model-len 4096 --max-num-seqs 16` — Fast, lightweight model for general telecom FAQs with zero tool-calling or customer-data access. |
+
+### Deployment Options for vLLM Serving
+
+1. **Persistent GCP GPU VM (`gcp/docker-compose.vllm.yml` + `gcp/Caddyfile`):**
+   - Runs `vllm-trusted` and `vllm-external` bound to localhost behind Caddy automatic TLS (`443`) with Bearer header enforcement and vLLM `--api-key` validation.
+2. **Colab / Kaggle Backup (`notebooks/vllm_colab_kaggle_setup.ipynb`):**
+   - Launches both vLLM servers on a free T4/L4 GPU and exposes HTTPS endpoints via `cloudflared` quick tunnels, printing ready-to-paste `.env` values.
+3. **LiteLLM Proxy (`config/litellm_config.yaml`):**
+   - Maps `telconova-trusted` $\rightarrow$ `TRUSTED_VLLM_URL` and `telconova-external` $\rightarrow$ `EXTERNAL_VLLM_URL`.
+   - Sets `num_retries: 0` and `fallbacks: []` so `trusted` outages never silently fail over to `external`.
+   - Enables `callbacks: ["langfuse_otel"]` (`LITELLM_OTEL_V2=true`) for OpenTelemetry trace export to Langfuse.
 
 ---
 

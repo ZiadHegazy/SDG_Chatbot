@@ -1,0 +1,29 @@
+# =============================================================================
+# TelcoNova Dual-vLLM Reverse Proxy & Automatic TLS (GCP GPU VM)
+# Set TRUSTED_DOMAIN and EXTERNAL_DOMAIN in environment (or DNS A records)
+# before launching `docker compose -f gcp/docker-compose.vllm.yml up -d`.
+# =============================================================================
+
+{$TRUSTED_DOMAIN:trusted.telconova.local} {
+    @missing_auth {
+        not header Authorization "Bearer *"
+    }
+    respond @missing_auth "Unauthorized: Bearer token required" 401
+
+    reverse_proxy vllm-trusted:8001 {
+        header_up Host {upstream_hostport}
+        flush_interval -1
+    }
+}
+
+{$EXTERNAL_DOMAIN:external.telconova.local} {
+    @missing_auth {
+        not header Authorization "Bearer *"
+    }
+    respond @missing_auth "Unauthorized: Bearer token required" 401
+
+    reverse_proxy vllm-external:8002 {
+        header_up Host {upstream_hostport}
+        flush_interval -1
+    }
+}

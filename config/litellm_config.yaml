@@ -1,0 +1,40 @@
+model_list:
+  - model_name: telconova-trusted
+    litellm_params:
+      model: openai/Qwen/Qwen2.5-3B-Instruct
+      api_base: os.environ/TRUSTED_VLLM_URL
+      api_key: os.environ/VLLM_TRUSTED_KEY
+      timeout: 30
+    model_info:
+      tier: trusted
+      description: "Trusted tier (Qwen2.5-3B-Instruct) for customer data, tools, and PII-redacted prompts"
+
+  - model_name: telconova-external
+    litellm_params:
+      model: openai/Qwen/Qwen2.5-1.5B-Instruct
+      api_base: os.environ/EXTERNAL_VLLM_URL
+      api_key: os.environ/VLLM_EXTERNAL_KEY
+      timeout: 30
+    model_info:
+      tier: external
+      description: "External tier (Qwen2.5-1.5B-Instruct) for clean general telco queries only"
+
+litellm_settings:
+  drop_params: true
+  num_retries: 0
+  fallbacks: []
+  request_timeout: 30
+  callbacks:
+    - langfuse_otel
+  set_verbose: false
+
+router_settings:
+  routing_strategy: simple-shuffle
+  num_retries: 0
+  allowed_fails: 0
+  cooldown_time: 0
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/LITELLM_DATABASE_URL
+  store_model_in_db: false

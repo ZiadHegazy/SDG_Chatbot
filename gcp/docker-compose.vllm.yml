@@ -1,0 +1,105 @@
+services:
+  vllm-trusted:
+    image: vllm/vllm-openai:latest
+    container_name: telconova-vllm-trusted
+    restart: unless-stopped
+    ipc: host
+    ports:
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - ~/.cache/huggingface:/root/.cache/huggingface
+    environment:
+      - HF_HUB_ENABLE_HF_TRANSFER=1
+    command:
+      - --model
+      - Qwen/Qwen2.5-3B-Instruct
+      - --port
+      - "8001"
+      - --dtype
+      - half
+      - --gpu-memory-utilization
+      - "0.50"
+      - --max-model-len
+      - "4096"
+      - --max-num-seqs
+      - "16"
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - hermes
+      - --api-key
+      - ${VLLM_TRUSTED_KEY}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8001/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+  vllm-external:
+    image: vllm/vllm-openai:latest
+    container_name: telconova-vllm-external
+    restart: unless-stopped
+    ipc: host
+    ports:
+      - "127.0.0.1:8002:8002"
+    volumes:
+      - ~/.cache/huggingface:/root/.cache/huggingface
+    environment:
+      - HF_HUB_ENABLE_HF_TRANSFER=1
+    command:
+      - --model
+      - Qwen/Qwen2.5-1.5B-Instruct
+      - --port
+      - "8002"
+      - --dtype
+      - half
+      - --gpu-memory-utilization
+      - "0.35"
+      - --max-model-len
+      - "4096"
+      - --max-num-seqs
+      - "16"
+      - --api-key
+      - ${VLLM_EXTERNAL_KEY}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8002/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: telconova-vllm-caddy
+    restart: unless-stopped
+    depends_on:
+      - vllm-trusted
+      - vllm-external
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - TRUSTED_DOMAIN=${TRUSTED_DOMAIN:-trusted.telconova.local}
+      - EXTERNAL_DOMAIN=${EXTERNAL_DOMAIN:-external.telconova.local}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
