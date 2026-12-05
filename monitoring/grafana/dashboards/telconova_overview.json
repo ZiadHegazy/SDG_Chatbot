@@ -202,6 +202,217 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "id": 8,
+      "title": "Kaggle GPU & vLLM Engine Telemetry",
+      "type": "row",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 24 },
+      "panels": []
+    },
+    {
+      "id": 9,
+      "title": "KV-Cache Utilization (%)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 25 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 0.75 },
+              { "color": "red", "value": 0.90 }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": { "mode": "line" }
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "vllm:kv_cache_usage_perc",
+          "legendFormat": "{{tier}} ({{model_alias}})",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "vLLM Active vs. Queued Requests",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 25 },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0, "decimals": 0 },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "vllm:num_requests_running",
+          "legendFormat": "running - {{tier}}",
+          "refId": "A"
+        },
+        {
+          "expr": "vllm:num_requests_waiting",
+          "legendFormat": "waiting - {{tier}}",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "vLLM Engine TTFT p50 & p95 (s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 33 },
+      "fieldConfig": {
+        "defaults": { "unit": "s", "min": 0 },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum by (le, tier) (rate(vllm:time_to_first_token_seconds_bucket[5m])))",
+          "legendFormat": "p50 - {{tier}}",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, tier) (rate(vllm:time_to_first_token_seconds_bucket[5m])))",
+          "legendFormat": "p95 - {{tier}}",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Inter-Token Latency / ITL p50 & p95 (s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 33 },
+      "fieldConfig": {
+        "defaults": { "unit": "s", "min": 0 },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum by (le, tier) (rate(vllm:inter_token_latency_seconds_bucket[5m])))",
+          "legendFormat": "p50 - {{tier}}",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, tier) (rate(vllm:inter_token_latency_seconds_bucket[5m])))",
+          "legendFormat": "p95 - {{tier}}",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "vLLM End-to-End Request Latency p95 (s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 41 },
+      "fieldConfig": {
+        "defaults": { "unit": "s", "min": 0 },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, tier) (rate(vllm:e2e_request_latency_seconds_bucket[5m])))",
+          "legendFormat": "e2e p95 - {{tier}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Request Phase Breakdown p95: Queue vs. Prefill vs. Decode (s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 41 },
+      "fieldConfig": {
+        "defaults": { "unit": "s", "min": 0 },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, tier) (rate(vllm:request_queue_time_seconds_bucket[5m])))",
+          "legendFormat": "queue p95 - {{tier}}",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, tier) (rate(vllm:request_prefill_time_seconds_bucket[5m])))",
+          "legendFormat": "prefill p95 - {{tier}}",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, tier) (rate(vllm:request_decode_time_seconds_bucket[5m])))",
+          "legendFormat": "decode p95 - {{tier}}",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "GPU Token Throughput: Prompt vs. Generation (tok/s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 49 },
+      "fieldConfig": {
+        "defaults": { "unit": "ops", "min": 0 },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum by (tier) (rate(vllm:prompt_tokens_total[5m]))",
+          "legendFormat": "prompt tok/s - {{tier}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (tier) (rate(vllm:generation_tokens_total[5m]))",
+          "legendFormat": "generation tok/s - {{tier}}",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "Prefix Cache Hit Ratio (%) & Request Outcomes",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 49 },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "min": 0, "max": 1 },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "B" },
+            "properties": [
+              { "id": "unit", "value": "reqps" },
+              { "id": "max", "value": null },
+              { "id": "custom.axisPlacement", "value": "right" }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "expr": "sum by (tier) (rate(vllm:prefix_cache_hits_total[5m])) / clamp_min(sum by (tier) (rate(vllm:prefix_cache_queries_total[5m])), 1e-9)",
+          "legendFormat": "prefix hit ratio - {{tier}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (tier, finished_reason) (rate(vllm:request_success_total[5m]))",
+          "legendFormat": "{{tier}} - {{finished_reason}}",
+          "refId": "B"
+        }
+      ]
     }
   ],
   "refresh": "10s",

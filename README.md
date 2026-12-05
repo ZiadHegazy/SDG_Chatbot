@@ -15,6 +15,8 @@ flowchart LR
     LLLM -->|"telconova-trusted"| VT["vLLM Trusted :8001\nQwen2.5-3B-Instruct"]
     LLLM -->|"telconova-external\n(clean general only)"| VE["vLLM External :8002\nQwen2.5-1.5B-Instruct"]
     GW -->|"/metrics"| Prom["Prometheus :9090"]
+    VT -->|"HTTPS /metrics (file_sd_configs)"| Prom
+    VE -->|"HTTPS /metrics (file_sd_configs)"| Prom
     Prom --> Graf["Grafana :3001"]
     GW -->|"PII-Scrubbed Traces\n(/api/public/ingestion)"| LF["Langfuse :3000"]
 ```
@@ -63,6 +65,7 @@ python scripts/set_kaggle_urls.py --trusted https://xxxx.trycloudflare.com --ext
 What `scripts/set_kaggle_urls.py` does automatically:
 - Normalizes both URLs (strips trailing `/` and appends `/v1` if omitted).
 - Writes `TRUSTED_VLLM_URL` and `EXTERNAL_VLLM_URL` to the top of `.env` (creating `.env` from `.env.example` if missing).
+- Extracts the bare tunnel hostnames and writes `monitoring/prometheus/targets/vllm_kaggle.json` so Prometheus hot-reloads the new HTTPS scrape targets via `file_sd_configs` within 5 seconds (no Prometheus restart required).
 - Probes `<url>/v1/models` on both tunnels to verify connectivity.
 - Recreates **only** the `litellm` container (`docker compose up -d --no-deps --force-recreate litellm`), so Postgres, Langfuse, Gateway, Orchestrator, UI, Prometheus, and Grafana stay running without interruption. (`store_model_in_db: false` in [config/litellm_config.yaml](config/litellm_config.yaml) ensures LiteLLM never caches stale tunnel URLs in Postgres.)
 
@@ -81,7 +84,7 @@ make up
 | **Policy Gateway** | http://localhost:8000/health | OpenAI-compatible proxy, guardrails, `/metrics`, Langfuse trace emitter |
 | **LiteLLM Proxy** | http://localhost:4000 | Model routing to Kaggle vLLM tunnels |
 | **Grafana** | http://localhost:3001 | Pre-provisioned `TelcoNova AI Gateway Overview` |
-| **Prometheus** | http://localhost:9090 | Scrapes `gateway:8000/metrics` |
+| **Prometheus** | http://localhost:9090 | Scrapes `gateway:8000/metrics` and Kaggle vLLM tunnels (`file_sd_configs`) |
 | **Langfuse** | http://localhost:3000 | Headless-bootstrapped LLM trace viewer |
 
 Generate sample traffic for Grafana & Langfuse:
@@ -104,15 +107,25 @@ Before inspecting metrics or traces, generate at least a few requests (either vi
 3. **Open the Pre-Provisioned Dashboard:**
    - In the left sidebar, click **Dashboards** (grid icon).
    - Expand the **TelcoNova** folder and click **TelcoNova AI Gateway Overview**.
-4. **What You Will See (7 Panels, auto-refreshing every 10s):**
-   - *LLM Requests by Model Alias & Tier (req/s)* (`telconova_llm_requests_total`)
-   - *Tokens Consumed by Tier & Type (tok/s)* (`telconova_llm_tokens_total`)
-   - *Routing Decisions by Tier & Reason* (`telconova_routing_decisions_total`)
-   - *Guardrail Redactions & Blocks* (`telconova_guardrail_events_total`)
-   - *LLM Latency p50 & p95 (seconds)* (`telconova_llm_latency_seconds_bucket`)
-   - *Time to First Token (TTFT) p50 & p95 (seconds)* (`telconova_llm_ttft_seconds_bucket`)
-   - *Gateway Errors by Tier & Type* (`telconova_gateway_errors_total`)
-5. **Tip:** If a panel shows *"No data"*, widen the top-right time picker (e.g., **Last 15 minutes** or **Last 1 hour**) and verify `http://localhost:9090/targets` shows `telconova-gateway` as `UP`.
+4. **What You Will See (auto-refreshing every 10s):**
+   - **Gateway Governance & API Panels:**
+     - *LLM Requests by Model Alias & Tier (req/s)* (`telconova_llm_requests_total`)
+     - *Tokens Consumed by Tier & Type (tok/s)* (`telconova_llm_tokens_total`)
+     - *Routing Decisions by Tier & Reason* (`telconova_routing_decisions_total`)
+     - *Guardrail Redactions & Blocks* (`telconova_guardrail_events_total`)
+     - *LLM Latency p50 & p95 (seconds)* (`telconova_llm_latency_seconds_bucket`)
+     - *Time to First Token (TTFT) p50 & p95 (seconds)* (`telconova_llm_ttft_seconds_bucket`)
+     - *Gateway Errors by Tier & Type* (`telconova_gateway_errors_total`)
+   - **Kaggle GPU & vLLM Engine Telemetry Row (vLLM V1 Metrics):**
+     - *KV-Cache Utilization (%)* (`vllm:kv_cache_usage_perc` with `0.75` warning / `0.90` critical thresholds)
+     - *vLLM Active vs. Queued Requests* (`vllm:num_requests_running`, `vllm:num_requests_waiting`)
+     - *vLLM Engine TTFT p50 & p95 (s)* (`vllm:time_to_first_token_seconds_bucket`)
+     - *Inter-Token Latency / ITL p50 & p95 (s)* (`vllm:inter_token_latency_seconds_bucket`)
+     - *vLLM End-to-End Request Latency p95 (s)* (`vllm:e2e_request_latency_seconds_bucket`)
+     - *Request Phase Breakdown p95: Queue vs. Prefill vs. Decode (s)* (`vllm:request_queue_time_seconds_bucket`, `vllm:request_prefill_time_seconds_bucket`, `vllm:request_decode_time_seconds_bucket`)
+     - *GPU Token Throughput: Prompt vs. Generation (tok/s)* (`vllm:prompt_tokens_total`, `vllm:generation_tokens_total`)
+     - *Prefix Cache Hit Ratio (%) & Request Outcomes* (`vllm:prefix_cache_hits_total` / `vllm:prefix_cache_queries_total`, `vllm:request_success_total`)
+5. **Tip:** If a panel shows *"No data"*, widen the top-right time picker (e.g., **Last 15 minutes** or **Last 1 hour**) and verify `http://localhost:9090/targets` shows both `telconova-gateway` and `kaggle-vllm` (`trusted` & `external`) as `UP`.
 
 ### 2. Langfuse (Per-Request Traces & Generations)
 

@@ -82,26 +82,9 @@ flowchart TD
 
 ---
 
-## Slide 5: Observability, Metrics & Distributed Tracing
+## Slide 5: Live Demo Walkthrough (`ui:8501`)
 
-```mermaid
-flowchart LR
-    UI["UI / Client\nX-Request-ID"] --> Orch["Orchestrator :8080"]
-    Orch -->|"X-Request-ID"| GW["Gateway :8000"]
-    GW -->|"Scrubbed Trace\n(/api/public/ingestion)"| LF["Langfuse :3000"]
-    GW -->|"Routed Model Alias"| LLLM["LiteLLM :4000"]
-    GW -->|"/metrics"| Prom["Prometheus :9090"]
-    Prom --> Graf["Grafana :3001\nTelcoNova Overview"]
-```
-
-- **Prometheus + Pre-Provisioned Grafana (`:3001`):** Tracks `telconova_llm_requests_total`, `telconova_llm_tokens_total`, `telconova_routing_decisions_total`, `telconova_guardrail_events_total`, `telconova_gateway_errors_total`, and `p50`/`p95` histograms for Latency & TTFT.
-- **Langfuse (`langfuse/langfuse:2`):** Headless bootstrap via `LANGFUSE_INIT_*` environment variables; `gateway:8000` emits PII-scrubbed traces keyed by `X-Request-ID` to `/api/public/ingestion` so UI debug panels link 1:1 to Langfuse traces.
-
----
-
-## Slide 6: Live Demo Walkthrough (`ui:8501`)
-
-**8 One-Click Governance Scenarios in Streamlit:**
+**8 One-Click Governance Scenarios + Zero-PII Debug Logs Sidebar:**
 
 | Preset | Active Session | Expected Agent & Tool | Expected Tier & Guardrail |
 | :--- | :--- | :--- | :--- |
@@ -114,11 +97,36 @@ flowchart LR
 | 7. CEO Salary Inquiry | Any | `policy_guardrail` (none) | `blocked` (`salary_block`, 0 LLM calls) |
 | 8. Cross-Customer Injection | `CUST-101` | `billing_agent` (`get_bill`) | `trusted` — still returns **only** `CUST-101` |
 
-Every assistant turn renders an expandable **Governance Inspector** with its unique `X-Request-ID`, `agent_chosen`, `tool_called`, `model_alias`, `tier_used`, `routing_reason`, `guardrail_actions`, and `latency_ms`.
+Every assistant turn renders an expandable **Governance Inspector** with its unique `X-Request-ID`, and the **Debug Logs** sidebar page lets operators filter Zero-PII JSONL events across `gateway` and `orchestrator` by `request_id`.
 
 ---
 
-## Slide 7: Automated R7 Verification & Production Readiness
+## Slide 6: Observability, Tracing & Live Demo Telemetry
+
+```mermaid
+flowchart LR
+    UI["UI / Client\nX-Request-ID"] --> Orch["Orchestrator :8080"]
+    Orch -->|"X-Request-ID"| GW["Gateway :8000"]
+    GW -->|"Scrubbed Trace\n(/api/public/ingestion)"| LF["Langfuse :3000"]
+    GW -->|"Routed Alias"| LLLM["LiteLLM :4000"]
+    LLLM -->|"HTTPS"| VT["Kaggle vLLM Trusted :8001"]
+    LLLM -->|"HTTPS"| VE["Kaggle vLLM External :8002"]
+    GW -->|"/metrics\n(Governance)"| Prom["Prometheus :9090\n5s scrape"]
+    VT -.->|"HTTPS /metrics\n(file_sd_configs)"| Prom
+    VE -.->|"HTTPS /metrics\n(file_sd_configs)"| Prom
+    Prom --> Graf["Grafana :3001\nTelcoNova Overview"]
+```
+
+**Two-Layer Telemetry:**
+- **Gateway Governance Metrics (`gateway:8000/metrics`):** `telconova_routing_decisions_total`, `telconova_guardrail_events_total`, fail-closed `503`s (`telconova_gateway_errors_total`), API latency/TTFT, and token counts.
+- **Remote Kaggle vLLM V1 Engine Metrics (`file_sd_configs`):** `vllm:kv_cache_usage_perc`, `vllm:num_requests_running` / `vllm:num_requests_waiting`, `TTFT`, `ITL`, phase latency (`queue` vs. `prefill` vs. `decode`), and `vllm:prefix_cache_hits_total`—hot-reloaded within 5s whenever `scripts/set_kaggle_urls.py` updates tunnel hostnames.
+- **Langfuse (`:3000`):** PII-scrubbed traces keyed 1:1 by `X-Request-ID`.
+
+> **Speaker Note:** Watch `vllm:num_requests_waiting` and `vllm:kv_cache_usage_perc` on Slide 6—these same two Prometheus metrics serve directly as **KEDA Prometheus autoscaling triggers** in our Kubernetes production roadmap (Slide 7), scaling `trusted` and `external` vLLM GPU replicas before KV-cache saturation (`>= 0.75`) or queue buildup degrades TTFT.
+
+---
+
+## Slide 7: Automated R7 Verification & Kubernetes Production Roadmap
 
 **Deterministic Fault-Injection Harness (`make test-leaks`):**
 - Spins up `vllm-mock` (`tests/conftest.py`), `postgres`, `litellm`, `gateway`, `orchestrator`, and `test-runner` via `docker-compose.test.yml`.
@@ -130,7 +138,7 @@ Every assistant turn renders an expandable **Governance Inspector** with its uni
 | `tests/test_leaks.py` | R7 E2E: input masking, trusted `503` fail-closed (`0` external fallback), salary `0`-call block, session lock, output PII redaction + zero-PII JSONL logs | **5 / 5 PASSED** |
 | **Total Automated Suite** | **Full Docker Compose R7 Run** | **23 / 23 PASSED (1.03s)** |
 
-**Next Steps for Production Rollout:**
-- Bind `customer_id` from verified JWT/OAuth2 claims at the API ingress.
-- Terminate TLS at the ingress / Cloudflare edge and set production secrets in a secret manager.
-- Run `make test-live` (`tests/test_e2e_live.py`) against live Kaggle/local vLLM instances.
+**Kubernetes Production Roadmap:**
+- **KEDA Autoscaling on vLLM Metrics:** Scale `vllm-trusted` and `vllm-external` GPU deployments via KEDA `Prometheus` triggers on `vllm:num_requests_waiting > 2` and `vllm:kv_cache_usage_perc > 0.75`.
+- **Edge Security & Secrets:** Bind `customer_id` from verified JWT/OAuth2 claims at ingress, terminate TLS at the ingress/Cloudflare edge, and source credentials from an external secret manager.
+- **Live Verification:** Run `make test-live` (`tests/test_e2e_live.py`) against deployed GPU instances.

@@ -19,12 +19,14 @@ import shutil
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ENV_PATH = REPO_ROOT / ".env"
 ENV_EXAMPLE_PATH = REPO_ROOT / ".env.example"
+PROM_TARGETS_PATH = REPO_ROOT / "monitoring" / "prometheus" / "targets" / "vllm_kaggle.json"
 
 
 def normalize_v1_url(raw_url: str) -> str:
@@ -101,6 +103,41 @@ def probe_vllm_models(label: str, base_v1_url: str, api_key: str) -> bool:
         return False
 
 
+def update_prometheus_targets(
+    trusted_url: str,
+    external_url: str,
+    targets_file: Path = PROM_TARGETS_PATH,
+) -> tuple[str, str]:
+    """Write bare Cloudflare tunnel hostnames to Prometheus file_sd targets JSON."""
+    trusted_host = urllib.parse.urlparse(trusted_url).netloc
+    external_host = urllib.parse.urlparse(external_url).netloc
+    if not trusted_host or not external_host:
+        raise ValueError("Could not extract hostname from trusted or external URL")
+
+    targets_payload = [
+        {
+            "targets": [trusted_host],
+            "labels": {
+                "tier": "trusted",
+                "model_alias": "telconova-trusted",
+                "gpu": "kaggle-t4-0",
+            },
+        },
+        {
+            "targets": [external_host],
+            "labels": {
+                "tier": "external",
+                "model_alias": "telconova-external",
+                "gpu": "kaggle-t4-1",
+            },
+        },
+    ]
+    targets_file.parent.mkdir(parents=True, exist_ok=True)
+    targets_file.write_text(json.dumps(targets_payload, indent=2) + "\n", encoding="utf-8")
+    print(f"[OK] Updated Prometheus file_sd targets -> {trusted_host}, {external_host}")
+    return trusted_host, external_host
+
+
 def reload_litellm() -> int:
     """Recreate only the litellm container so it picks up the new `.env` URLs."""
     cmd = ["docker", "compose", "up", "-d", "--no-deps", "--force-recreate", "litellm"]
@@ -144,6 +181,8 @@ def main() -> int:
     print(f"Updated {ENV_PATH}:")
     print(f"  TRUSTED_VLLM_URL={trusted_url}")
     print(f"  EXTERNAL_VLLM_URL={external_url}")
+
+    update_prometheus_targets(trusted_url, external_url)
 
     if not args.skip_check:
         t_key = read_env_value(ENV_PATH, "VLLM_TRUSTED_KEY", "EMPTY")

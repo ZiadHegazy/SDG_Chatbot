@@ -1,0 +1,18 @@
+[
+  {
+    "targets": ["replace-with-trusted-tunnel.trycloudflare.com"],
+    "labels": {
+      "tier": "trusted",
+      "model_alias": "telconova-trusted",
+      "gpu": "kaggle-t4-0"
+    }
+  },
+  {
+    "targets": ["replace-with-external-tunnel.trycloudflare.com"],
+    "labels": {
+      "tier": "external",
+      "model_alias": "telconova-external",
+      "gpu": "kaggle-t4-1"
+    }
+  }
+]
