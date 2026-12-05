@@ -26,10 +26,10 @@ flowchart LR
     Orch -->|"Session-Locked SQL"| PG[("PostgreSQL\ntelconova | litellm | langfuse")]
     Orch -->|"POST /v1/chat/completions\n+ X-Has-Customer-Data"| GW["Policy Gateway :8000"]
     GW -->|"Guardrails & Fail-Closed Router"| LLLM["LiteLLM Proxy :4000"]
-    LLLM -->|"telconova-trusted"| Caddy["Caddy TLS + Auth\n(or cloudflared)"]
-    LLLM -->|"telconova-external\n(clean general only)"| Caddy
-    Caddy -->|"port 8001"| VT["vLLM Trusted\nQwen2.5-3B-Instruct"]
-    Caddy -->|"port 8002"| VE["vLLM External\nQwen2.5-1.5B-Instruct"]
+    LLLM -->|"telconova-trusted"| CF["Cloudflare Tunnel\n(Kaggle vllm serve)"]
+    LLLM -->|"telconova-external\n(clean general only)"| CF
+    CF -->|"port 8001"| VT["vLLM Trusted\nQwen2.5-3B-Instruct"]
+    CF -->|"port 8002"| VE["vLLM External\nQwen2.5-1.5B-Instruct"]
     GW -->|"/metrics"| Prom["Prometheus :9090\n-> Grafana :3001"]
     LLLM -->|"langfuse_otel"| LF["Langfuse :3000"]
 ```
@@ -54,7 +54,8 @@ flowchart TD
     Exec -->|"Parameterized psycopg SQL"| PG[("telconova DB")]
 ```
 
-- **Co-Located T4/L4 VRAM Cap (`0.50 + 0.35 = 0.85`):** `Qwen2.5-3B-Instruct` (`8001`, Hermes tool parser) and `Qwen2.5-1.5B-Instruct` (`8002`) run on GCP (`gcp/docker-compose.vllm.yml` + Caddy TLS), Colab/Kaggle (`notebooks/vllm_colab_kaggle_setup.ipynb`), or `--profile local-gpu`.
+- **Kaggle Dual-vLLM + Cloudflare Tunnels:** `Qwen2.5-3B-Instruct` (`8001`, Hermes tool parser) and `Qwen2.5-1.5B-Instruct` (`8002`) run via `vllm serve` in [notebooks/vllm_colab_kaggle_setup.ipynb](notebooks/vllm_colab_kaggle_setup.ipynb) (auto-splitting across Kaggle T4 x2 GPUs or co-locating at `0.50 + 0.35 = 0.85` VRAM on a single GPU).
+- **Instant Tunnel Refresh:** Whenever Kaggle restarts, `python scripts/set_kaggle_urls.py` normalizes the two new Cloudflare URLs, updates `.env`, probes `/v1/models`, and hot-recreates only `litellm` (`store_model_in_db: false`).
 - **Session-Locked Tools:** Tool schemas never expose `customer_id`; `SessionLockedToolExecutor` enforces `WHERE customer_id = session.customer_id`.
 
 ---

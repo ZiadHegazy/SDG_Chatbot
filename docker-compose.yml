@@ -66,9 +66,9 @@ services:
       LITELLM_DATABASE_URL: ${LITELLM_DATABASE_URL:-postgresql://telconova:change_me_postgres_password@postgres:5432/litellm}
       LITELLM_OTEL_V2: ${LITELLM_OTEL_V2:-true}
       TRUSTED_VLLM_URL: ${TRUSTED_VLLM_URL:-http://vllm-trusted:8001/v1}
-      VLLM_TRUSTED_KEY: ${VLLM_TRUSTED_KEY:-change_me_vllm_trusted_key}
+      VLLM_TRUSTED_KEY: ${VLLM_TRUSTED_KEY:-EMPTY}
       EXTERNAL_VLLM_URL: ${EXTERNAL_VLLM_URL:-http://vllm-external:8002/v1}
-      VLLM_EXTERNAL_KEY: ${VLLM_EXTERNAL_KEY:-change_me_vllm_external_key}
+      VLLM_EXTERNAL_KEY: ${VLLM_EXTERNAL_KEY:-EMPTY}
       LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse:3000}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-telconova-change-me}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-telconova-change-me}
@@ -96,7 +96,7 @@ services:
       GATEWAY_CLIENT_KEYS: ${GATEWAY_CLIENT_KEYS:-tn-ui-key-change-me:streamlit-ui,tn-eval-key-change-me:eval-client}
       LITELLM_URL: ${LITELLM_URL:-http://litellm:4000}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-telconova-litellm-change-me}
-      GATEWAY_REQUEST_TIMEOUT_SECONDS: ${GATEWAY_REQUEST_TIMEOUT_SECONDS:-30}
+      GATEWAY_REQUEST_TIMEOUT_SECONDS: ${GATEWAY_REQUEST_TIMEOUT_SECONDS:-120}
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/health || exit 1"]
       interval: 10s
@@ -121,7 +121,7 @@ services:
       TELCONOVA_DATABASE_URL: ${TELCONOVA_DATABASE_URL:-postgresql://telconova:change_me_postgres_password@postgres:5432/telconova}
       GATEWAY_URL: ${GATEWAY_URL:-http://gateway:8000}
       GATEWAY_API_KEY: ${GATEWAY_API_KEY:-tn-ui-key-change-me}
-      GATEWAY_REQUEST_TIMEOUT_SECONDS: ${GATEWAY_REQUEST_TIMEOUT_SECONDS:-30}
+      GATEWAY_REQUEST_TIMEOUT_SECONDS: ${GATEWAY_REQUEST_TIMEOUT_SECONDS:-120}
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
       interval: 10s

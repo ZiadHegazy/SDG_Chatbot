@@ -32,31 +32,32 @@ flowchart LR
 ```bash
 cp .env.example .env
 ```
-Edit `.env` and replace all `change_me_*` placeholders, plus `TRUSTED_VLLM_URL`, `EXTERNAL_VLLM_URL`, `VLLM_TRUSTED_KEY`, and `VLLM_EXTERNAL_KEY`. Never commit `.env`.
+Edit `.env` if you want to customize database/Langfuse/Grafana passwords. Never commit `.env`.
 
-### Step 2: Choose a Dual-vLLM Serving Backend
+### Step 2: Launch Dual-vLLM on Kaggle (Primary Setup) & Paste Cloudflare URLs
 
-#### Option A: Persistent GCP GPU VM (L4 / T4)
-On your GCP GPU VM:
+1. Open [notebooks/vllm_colab_kaggle_setup.ipynb](notebooks/vllm_colab_kaggle_setup.ipynb) in Kaggle (GPU **T4 x2** or **T4 / P100**) and run all cells—or run your two `vllm serve` commands + `cloudflared` tunnels on ports `8001` (`Qwen/Qwen2.5-3B-Instruct`) and `8002` (`Qwen/Qwen2.5-1.5B-Instruct`).
+2. Whenever Kaggle starts (or restarts after timing out), refresh LiteLLM in **one step** using [scripts/set_kaggle_urls.py](scripts/set_kaggle_urls.py):
+
 ```bash
-export VLLM_TRUSTED_KEY="your-trusted-key"
-export VLLM_EXTERNAL_KEY="your-external-key"
-export TRUSTED_DOMAIN="trusted.your-domain.com"
-export EXTERNAL_DOMAIN="external.your-domain.com"
-docker compose -f gcp/docker-compose.vllm.yml up -d
-```
-Caddy (`gcp/Caddyfile`) enforces HTTPS TLS and `Authorization: Bearer *` before proxying to `vllm-trusted:8001` and `vllm-external:8002`.
+# Interactive prompt (just paste both Cloudflare URLs; /v1 is added automatically):
+python scripts/set_kaggle_urls.py
+# Or via Makefile:
+make update-urls
 
-#### Option B: Google Colab / Kaggle Backup (No GCP / No Local GPU)
-1. Open [notebooks/vllm_colab_kaggle_setup.ipynb](notebooks/vllm_colab_kaggle_setup.ipynb) in Colab or Kaggle with a T4/L4 GPU runtime.
-2. Run all cells to launch both vLLM servers and `cloudflared` HTTPS tunnels.
-3. Paste the printed `TRUSTED_VLLM_URL`, `EXTERNAL_VLLM_URL`, `VLLM_TRUSTED_KEY`, and `VLLM_EXTERNAL_KEY` into your local `.env`.
-
-#### Option C: Local NVIDIA GPU
-Set `TRUSTED_VLLM_URL=http://vllm-trusted:8001/v1` and `EXTERNAL_VLLM_URL=http://vllm-external:8002/v1` in `.env`, then start with the `local-gpu` profile:
-```bash
-docker compose --profile local-gpu up -d --build
+# Or copy-paste the 1-liner printed by the Kaggle notebook:
+python scripts/set_kaggle_urls.py --trusted https://xxxx.trycloudflare.com --external https://yyyy.trycloudflare.com
 ```
+
+What `scripts/set_kaggle_urls.py` does automatically:
+- Normalizes both URLs (strips trailing `/` and appends `/v1` if omitted).
+- Writes `TRUSTED_VLLM_URL` and `EXTERNAL_VLLM_URL` to the top of `.env` (creating `.env` from `.env.example` if missing).
+- Probes `<url>/v1/models` on both tunnels to verify connectivity.
+- Recreates **only** the `litellm` container (`docker compose up -d --no-deps --force-recreate litellm`), so Postgres, Langfuse, Gateway, Orchestrator, UI, Prometheus, and Grafana stay running without interruption. (`store_model_in_db: false` in [config/litellm_config.yaml](config/litellm_config.yaml) ensures LiteLLM never caches stale tunnel URLs in Postgres.)
+
+> **Alternative Backends:**
+> - **Local NVIDIA GPU:** Set `TRUSTED_VLLM_URL=http://vllm-trusted:8001/v1` and `EXTERNAL_VLLM_URL=http://vllm-external:8002/v1` in `.env`, then run `docker compose --profile local-gpu up -d --build`.
+> - **Persistent VM (Optional):** See [gcp/docker-compose.vllm.yml](gcp/docker-compose.vllm.yml) and [gcp/Caddyfile](gcp/Caddyfile).
 
 ### Step 3: Launch the Core Platform
 ```bash

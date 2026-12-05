@@ -14,7 +14,7 @@ class OrchestratorSettings(BaseSettings):
     telconova_database_url: str = "postgresql://telconova:change_me_postgres_password@postgres:5432/telconova"
     gateway_url: str = "http://gateway:8000"
     gateway_api_key: str = "tn-ui-key-change-me"
-    gateway_request_timeout_seconds: float = 30.0
+    gateway_request_timeout_seconds: float = 120.0
     log_level: str = "INFO"
 
 

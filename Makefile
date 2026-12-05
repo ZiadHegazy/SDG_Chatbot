@@ -1,4 +1,4 @@
-.PHONY: up down test-leaks test-live demo-traffic logs
+.PHONY: up down update-urls reload-litellm test-leaks test-live demo-traffic logs
 
 COMPOSE := docker compose
 TEST_COMPOSE := docker compose -f docker-compose.yml -f docker-compose.test.yml
@@ -8,6 +8,12 @@ up:
 
 down:
 	$(COMPOSE) down
+
+update-urls:
+	python scripts/set_kaggle_urls.py
+
+reload-litellm:
+	$(COMPOSE) up -d --no-deps --force-recreate litellm
 
 logs:
 	$(COMPOSE) logs -f --tail=100
