@@ -25,7 +25,7 @@ LLM_LATENCY_SECONDS = Histogram(
 
 LLM_TTFT_SECONDS = Histogram(
     "telconova_llm_ttft_seconds",
-    "Time to first byte/token from upstream LLM in seconds",
+    "Time to upstream response headers in seconds (equals full completion wait in non-streaming mode)",
     ["tier"],
     buckets=(0.02, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0),
 )

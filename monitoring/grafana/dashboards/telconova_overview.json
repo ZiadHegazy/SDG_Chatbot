@@ -10,7 +10,7 @@
   "panels": [
     {
       "id": 1,
-      "title": "LLM Requests by Model Alias & Tier (req/s)",
+      "title": "Gateway: Requests by Model Alias & Tier (req/s)",
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
@@ -24,7 +24,7 @@
     },
     {
       "id": 2,
-      "title": "Tokens Consumed by Tier & Type (tok/s)",
+      "title": "Gateway: Tokens Consumed by Tier & Type (tok/s)",
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
@@ -38,7 +38,7 @@
     },
     {
       "id": 3,
-      "title": "Routing Decisions by Tier & Reason",
+      "title": "Gateway: Routing Decisions by Tier & Reason",
       "type": "barchart",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
@@ -81,7 +81,7 @@
     },
     {
       "id": 4,
-      "title": "Guardrail Redactions & Blocks",
+      "title": "Gateway: Guardrail Redactions & Blocks",
       "type": "barchart",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
@@ -124,7 +124,7 @@
     },
     {
       "id": 5,
-      "title": "LLM Latency p50 & p95 (seconds)",
+      "title": "Gateway: End-to-End Proxy Latency p50 & p95 (s)",
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 8, "x": 0, "y": 16 },
@@ -143,7 +143,7 @@
     },
     {
       "id": 6,
-      "title": "Time to First Token (TTFT) p50 & p95 (seconds)",
+      "title": "Gateway: Upstream Response Time (Headers) p50 & p95 (s)",
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 8, "x": 8, "y": 16 },
@@ -162,7 +162,7 @@
     },
     {
       "id": 7,
-      "title": "Gateway Errors by Tier & Type",
+      "title": "Gateway: Errors by Tier & Type",
       "type": "barchart",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 8, "x": 16, "y": 16 },

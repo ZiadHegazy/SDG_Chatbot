@@ -108,14 +108,14 @@ Before inspecting metrics or traces, generate at least a few requests (either vi
    - In the left sidebar, click **Dashboards** (grid icon).
    - Expand the **TelcoNova** folder and click **TelcoNova AI Gateway Overview**.
 4. **What You Will See (auto-refreshing every 10s):**
-   - **Gateway Governance & API Panels:**
-     - *LLM Requests by Model Alias & Tier (req/s)* (`telconova_llm_requests_total`)
-     - *Tokens Consumed by Tier & Type (tok/s)* (`telconova_llm_tokens_total`)
-     - *Routing Decisions by Tier & Reason* (`telconova_routing_decisions_total`)
-     - *Guardrail Redactions & Blocks* (`telconova_guardrail_events_total`)
-     - *LLM Latency p50 & p95 (seconds)* (`telconova_llm_latency_seconds_bucket`)
-     - *Time to First Token (TTFT) p50 & p95 (seconds)* (`telconova_llm_ttft_seconds_bucket`)
-     - *Gateway Errors by Tier & Type* (`telconova_gateway_errors_total`)
+   - **Gateway Governance & Proxy Panels (`gateway:8000/metrics`):**
+     - *Gateway: Requests by Model Alias & Tier (req/s)* (`telconova_llm_requests_total`)
+     - *Gateway: Tokens Consumed by Tier & Type (tok/s)* (`telconova_llm_tokens_total`)
+     - *Gateway: Routing Decisions by Tier & Reason* (`telconova_routing_decisions_total`)
+     - *Gateway: Guardrail Redactions & Blocks* (`telconova_guardrail_events_total`)
+     - *Gateway: End-to-End Proxy Latency p50 & p95 (s)* (`telconova_llm_latency_seconds_bucket`)
+     - *Gateway: Upstream Response Time (Headers) p50 & p95 (s)* (`telconova_llm_ttft_seconds_bucket` — non-streaming proxy header wait; use the vLLM panel below for true GPU TTFT)
+     - *Gateway: Errors by Tier & Type* (`telconova_gateway_errors_total`)
    - **Kaggle GPU & vLLM Engine Telemetry Row (vLLM V1 Metrics):**
      - *KV-Cache Utilization (%)* (`vllm:kv_cache_usage_perc` with `0.75` warning / `0.90` critical thresholds)
      - *vLLM Active vs. Queued Requests* (`vllm:num_requests_running`, `vllm:num_requests_waiting`)
