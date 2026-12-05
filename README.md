@@ -233,6 +233,17 @@ Verified `23/23` tests passing across:
 make test-live
 ```
 
+### 3. Stepped Load & Governance Benchmark (`scripts/load_test.py`)
+Runs a two-wave stepped profile (`4` warm-up requests, Wave 1 baseline `c=3, n=18`, Wave 2 burst `c=10, n=40`) across a realistic traffic mix (`35%` Billing, `25%` Plans, `25%` General, `10%` PII Masking, `5%` Salary Block) designed to exercise vLLM queue/KV-cache telemetry in Grafana without triggering Cloudflare Quick Tunnel `429` limits:
+
+```bash
+pip install -q httpx rich
+python scripts/load_test.py
+# or: make load-test
+```
+
+Verify both `telconova-gateway` and `kaggle-vllm` are `UP` at http://localhost:9090/targets before running, then inspect the **Wave Performance**, **Scenario Latency**, **Governance Audit**, and **Response Time Distribution** tables alongside Grafana (http://localhost:3001).
+
 ---
 
 ## Model Choices & vLLM Flag Justification
@@ -289,13 +300,14 @@ Use this map to understand how requests flow through the codebase and exactly wh
 #### 1. Root & Serving Configuration
 - [`.env.example`](.env.example): Template of all environment variables (Kaggle tunnel URLs, vLLM API keys, Postgres, LiteLLM, Gateway, Langfuse, Grafana). Copy to `.env` before running.
 - [`.gitignore`](.gitignore): Keeps `.env`, `.venv/`, `__pycache__/`, and local data volumes out of Git.
-- [`Makefile`](Makefile): Shortcut targets (`up`, `down`, `update-urls`, `reload-litellm`, `test-leaks`, `test-live`, `demo-traffic`, `logs`).
+- [`Makefile`](Makefile): Shortcut targets (`up`, `down`, `update-urls`, `reload-litellm`, `test-leaks`, `test-live`, `demo-traffic`, `load-test`, `logs`, `k8s-*`).
 - [`docker-compose.yml`](docker-compose.yml): Orchestrates all 8 core services (`postgres`, `langfuse`, `litellm`, `gateway`, `orchestrator`, `ui`, `prometheus`, `grafana`), wires the shared `app_logs` JSONL volume, and defines the optional `local-gpu` profile (`vllm-trusted`, `vllm-external`).
 - [`docker-compose.test.yml`](docker-compose.test.yml): Compose overlay replacing live Kaggle backends with the deterministic `vllm-mock` container and `test-runner` for `make test-leaks`.
 - [`config/litellm_config.yaml`](config/litellm_config.yaml): Maps `telconova-trusted` $\rightarrow$ `TRUSTED_VLLM_URL` and `telconova-external` $\rightarrow$ `EXTERNAL_VLLM_URL` with `fallbacks: []`, `num_retries: 0`, `request_timeout: 120`, and `store_model_in_db: false` so tunnel reloads never read stale URLs from Postgres.
 - [`db/init.sql`](db/init.sql): Bootstraps three isolated PostgreSQL databases (`telconova`, `litellm`, `langfuse`), creates the 4 TelcoNova tables, and seeds 3 demo customers (`CUST-101`, `CUST-102`, `CUST-103`) and 3 catalog plans.
 - [`notebooks/kaggle_vllm_setupt.ipynb`](notebooks/kaggle_vllm_setupt.ipynb): Kaggle notebook that installs `vllm` + `cloudflared`, launches both `vllm serve` processes (`8001` & `8002`), opens HTTPS tunnels, and prints the ready-to-paste `set_kaggle_urls.py` command.
-- [`scripts/set_kaggle_urls.py`](scripts/set_kaggle_urls.py): Normalizes new Kaggle Cloudflare URLs (`normalize_v1_url()`), updates `.env` (`upsert_env_vars()`), syncs `monitoring/prometheus/targets/vllm_kaggle.json` (`update_prometheus_targets()`), probes `/v1/models` (`probe_vllm_models()`), and hot-recreates only `litellm` (`reload_litellm()`).
+- [`scripts/set_kaggle_urls.py`](scripts/set_kaggle_urls.py): Normalizes new Kaggle Cloudflare URLs (`normalize_v1_url()`), updates `.env` (`upsert_env_vars()`), syncs `monitoring/prometheus/targets/vllm_kaggle.json` (`update_prometheus_targets()`), probes `/v1/models` (`probe_vllm_models()`), and hot-recreates only `litellm` (`reload_litellm()`) or patches K8s with `--k8s`.
+- [`scripts/load_test.py`](scripts/load_test.py): Async stepped load and governance benchmark (`run_wave()`, `render_report()`) generating baseline + burst waves across all 5 scenario categories and printing Rich percentile/audit tables.
 - [`presentation.md`](presentation.md): 7-slide executive and technical deck with Mermaid diagrams, demo scenarios, R7 verification results, and KEDA autoscaling roadmap.
 
 #### 2. Shared API Core (`services/api/shared/`)

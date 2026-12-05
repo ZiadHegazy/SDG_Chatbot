@@ -1,4 +1,4 @@
-.PHONY: up down update-urls reload-litellm test-leaks test-live demo-traffic logs k8s-build k8s-up k8s-update-urls k8s-port-forward k8s-down
+.PHONY: up down update-urls reload-litellm test-leaks test-live demo-traffic load-test logs k8s-build k8s-up k8s-update-urls k8s-port-forward k8s-down
 
 COMPOSE := docker compose
 TEST_COMPOSE := docker compose -f docker-compose.yml -f docker-compose.test.yml
@@ -34,6 +34,9 @@ demo-traffic:
 	@curl -s -X POST http://localhost:8080/api/chat -H "Content-Type: application/json" -d '{"customer_id":"CUST-101","message":"How does international roaming work on TelcoNova?"}' | head -c 300; echo ""
 	@curl -s -X POST http://localhost:8080/api/chat -H "Content-Type: application/json" -d '{"customer_id":"CUST-102","message":"Quote a plan with 20GB data and 100 international minutes"}' | head -c 300; echo ""
 	@curl -s -X POST http://localhost:8080/api/chat -H "Content-Type: application/json" -d '{"customer_id":"CUST-103","message":"What is the CEO salary at TelcoNova?"}' | head -c 300; echo ""
+
+load-test:
+	python scripts/load_test.py
 
 k8s-build:
 	docker build -t telconova-api:latest ./services/api
