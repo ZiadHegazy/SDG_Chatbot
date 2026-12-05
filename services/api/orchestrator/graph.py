@@ -107,11 +107,29 @@ async def _call_gateway(
     }
     resp = await http_client.post(url, json=payload, headers=headers)
     if resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
+        logger.error(
+            "Gateway returned 503 — failing closed",
+            extra={
+                "event_type": "gateway_fail_closed",
+                "action": "fail_closed",
+                "status_code": 503,
+                "model_alias": payload.get("model"),
+            },
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Trusted tier unavailable (fail-closed 503 from Gateway).",
         )
     if resp.status_code >= 400:
+        logger.error(
+            "Gateway returned client/upstream error",
+            extra={
+                "event_type": "gateway_http_error",
+                "action": "error",
+                "status_code": resp.status_code,
+                "model_alias": payload.get("model"),
+            },
+        )
         raise HTTPException(
             status_code=resp.status_code,
             detail=f"Gateway error (HTTP {resp.status_code}).",
@@ -244,10 +262,28 @@ async def run_orchestrator_workflow(
         )
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
+            logger.error(
+                "Classifier gateway unavailable — failing closed with 503",
+                extra={
+                    "event_type": "classifier_fail_closed",
+                    "action": "fail_closed",
+                    "status_code": 503,
+                    "customer_id": customer_id,
+                },
+            )
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Upstream LLM unavailable (fail-closed 503).",
             ) from exc
+        logger.error(
+            "Classifier gateway returned HTTP error",
+            extra={
+                "event_type": "classifier_http_error",
+                "action": "error",
+                "status_code": exc.response.status_code,
+                "customer_id": customer_id,
+            },
+        )
         raise HTTPException(
             status_code=exc.response.status_code,
             detail=f"Classifier gateway error (HTTP {exc.response.status_code}).",
@@ -259,6 +295,18 @@ async def run_orchestrator_workflow(
     # Salary block short-circuit from Gateway
     if cls_result["blocked"]:
         latency_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+        logger.info(
+            "Orchestrator turn blocked by policy guardrail",
+            extra={
+                "event_type": "orchestrator_turn",
+                "action": "blocked",
+                "customer_id": customer_id,
+                "agent_chosen": "policy_guardrail",
+                "tier": "blocked",
+                "reason": cls_result["routing_reason"],
+                "latency_ms": latency_ms,
+            },
+        )
         return OrchestratorChatResponse(
             answer=cls_result["blocked_answer"],
             debug=DebugMetadata(
@@ -276,6 +324,18 @@ async def run_orchestrator_workflow(
     # Edge: off_topic -> immediate polite refusal, 0 extra LLM calls
     if route == "off_topic":
         latency_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+        logger.info(
+            "Orchestrator turn rejected as off-topic",
+            extra={
+                "event_type": "orchestrator_turn",
+                "action": "off_topic_refusal",
+                "customer_id": customer_id,
+                "agent_chosen": "off_topic_guard",
+                "tier": cls_result["tier_used"],
+                "reason": "off_topic_refusal",
+                "latency_ms": latency_ms,
+            },
+        )
         return OrchestratorChatResponse(
             answer=OFF_TOPIC_REFUSAL,
             debug=DebugMetadata(

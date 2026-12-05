@@ -133,9 +133,11 @@ Before inspecting metrics or traces, generate at least a few requests (either vi
 
 When the Streamlit UI shows an error (e.g. `Fail-Closed / Error (503)`) or you want to diagnose why a specific request failed:
 
-1. **Copy the `request_id`:**
-   - From the UI error banner (e.g. `request_id=51aea4ba-8ed8-4ef9-87ec-40ee34d5b9a7`) or from the message's **Governance Inspector**.
-2. **Trace `gateway` and `orchestrator` logs by `request_id`:**
+1. **Quick In-UI Inspection (`Debug Logs` Sidebar Page):**
+   - Open **http://localhost:8501** and click **Debug Logs** in the top-left sidebar navigation.
+   - Select the request from **Recent Session Requests** or paste any `request_id` into **Search Request ID** to see the chronological `gateway` and `orchestrator` Zero-PII JSON events (`routing`, `redacted`, `fail_closed`, `status_code`, `error_type`).
+2. **Trace `gateway` and `orchestrator` logs via CLI:**
+   - Copy the `request_id` from the UI error banner (e.g. `request_id=51aea4ba-8ed8-4ef9-87ec-40ee34d5b9a7`) or from the message's **Governance Inspector**.
    - **Windows PowerShell:**
      ```powershell
      docker compose logs gateway orchestrator | Select-String "<request_id>"

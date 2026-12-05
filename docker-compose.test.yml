@@ -36,15 +36,11 @@ services:
       GATEWAY_CLIENT_KEYS: tn-ui-client-key:streamlit-ui,tn-eval-client-key:eval-client
       TELCONOVA_LOG_FILE: /var/log/telconova/gateway.jsonl
       LANGFUSE_HOST: ""
-    volumes:
-      - test_logs:/var/log/telconova
 
   orchestrator:
     environment:
       GATEWAY_API_KEY: tn-ui-client-key
       TELCONOVA_LOG_FILE: /var/log/telconova/orchestrator.jsonl
-    volumes:
-      - test_logs:/var/log/telconova
 
   test-runner:
     build:
@@ -69,8 +65,5 @@ services:
       TELCONOVA_LOG_DIR: /var/log/telconova
     volumes:
       - ./tests:/app/tests:ro
-      - test_logs:/var/log/telconova:ro
+      - app_logs:/var/log/telconova:ro
     command: ["pytest", "tests/test_guardrails.py", "tests/test_orchestrator.py", "tests/test_leaks.py", "-v"]
-
-volumes:
-  test_logs:

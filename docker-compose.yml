@@ -96,6 +96,9 @@ services:
       LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse:3000}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-telconova-gateway}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-telconova-gateway}
+      TELCONOVA_LOG_FILE: /var/log/telconova/gateway.jsonl
+    volumes:
+      - app_logs:/var/log/telconova
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/health || exit 1"]
       interval: 10s
@@ -121,6 +124,9 @@ services:
       GATEWAY_URL: ${GATEWAY_URL:-http://gateway:8000}
       GATEWAY_API_KEY: ${GATEWAY_API_KEY:-tn-ui-client-key}
       GATEWAY_REQUEST_TIMEOUT_SECONDS: ${GATEWAY_REQUEST_TIMEOUT_SECONDS:-120}
+      TELCONOVA_LOG_FILE: /var/log/telconova/orchestrator.jsonl
+    volumes:
+      - app_logs:/var/log/telconova
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
       interval: 10s
@@ -140,6 +146,9 @@ services:
       - "8501:8501"
     environment:
       ORCHESTRATOR_URL: http://orchestrator:8080
+      TELCONOVA_LOG_DIR: /var/log/telconova
+    volumes:
+      - app_logs:/var/log/telconova:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8501/_stcore/health || exit 1"]
       interval: 15s
@@ -248,3 +257,4 @@ volumes:
   prometheus_data:
   grafana_data:
   hf_cache:
+  app_logs:

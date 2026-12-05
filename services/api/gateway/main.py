@@ -384,6 +384,15 @@ async def chat_completions(
         LLM_REQUESTS_TOTAL.labels(
             client_id=client_id, model_alias=body.model, tier=decision.tier, status=str(upstream_status)
         ).inc()
+        logger.error(
+            "Upstream LLM rejected request",
+            extra={
+                "event_type": "upstream_http_error",
+                "action": "rejected",
+                "tier": decision.tier,
+                "status_code": upstream_status,
+            },
+        )
         raise HTTPException(
             status_code=upstream_status,
             detail=f"Upstream rejected request (HTTP {upstream_status}).",
@@ -396,6 +405,15 @@ async def chat_completions(
         LLM_REQUESTS_TOTAL.labels(
             client_id=client_id, model_alias=body.model, tier=decision.tier, status="502"
         ).inc()
+        logger.error(
+            "Invalid JSON received from upstream LLM",
+            extra={
+                "event_type": "invalid_json",
+                "action": "error",
+                "tier": decision.tier,
+                "status_code": 502,
+            },
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Invalid JSON received from upstream LLM",
