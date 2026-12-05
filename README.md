@@ -2,7 +2,20 @@
 
 **TelcoNova AI Gateway** is a governed, multi-tier LLMOps platform for a telecommunications customer assistant. It enforces zero-PII logging hygiene, deterministic fail-closed tier routing (`trusted` vs. `external`), session-locked PostgreSQL tool execution, and full observability via Prometheus, Grafana, and Langfuse.
 
-> **Build Status:** Phase 2 — Dual-vLLM Serving Assets (GCP Persistent Docker + Colab/Kaggle Backup) & LiteLLM Config.
+> **Build Status:** Phase 3 — FastAPI Policy & Guardrail Gateway (`gateway:8000`) implemented and unit-tested.
+
+---
+
+## Policy & Guardrail Gateway (`services/api/gateway/`)
+
+The OpenAI-compatible Gateway (`:8000`) enforces authentication, zero-PII hygiene, policy blocks, deterministic fail-closed tier routing, and Prometheus metrics:
+
+- **Endpoints:** `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /metrics`.
+- **Bearer Auth:** Maps `Authorization: Bearer <CLIENT_API_KEY>` against `GATEWAY_CLIENT_KEYS` (`key:client_id`) and rejects missing/invalid keys with `HTTP 401`.
+- **Salary Policy Block:** Inquiries mentioning salary, compensation, pay scale, wages, or payroll are intercepted at ingress (`0` LLM calls) and return a polite refusal with `X-Routing-Tier: blocked`.
+- **Input & Output PII Redaction:** Regex + Luhn checksum redaction runs both before LiteLLM dispatch and on upstream responses before returning (`[PHONE]`, `[IBAN]`, `[CARD]`). `ZeroPiiJsonFormatter` in `shared/logging.py` binds `request_id` via `contextvars` and scrubs logs as a defense-in-depth safeguard.
+- **Deterministic Fail-Closed Routing:** Rejects raw backend model names (`HTTP 400`). Routes `telconova-trusted`, `X-Has-Customer-Data: true`, tool messages/schemas, or PII-redacted inputs strictly to `telconova-trusted`. Clean `telconova-auto` / `telconova-general` queries route to `telconova-external`. Any `trusted` failure/timeout returns `HTTP 503` immediately with zero cross-tier fallback.
+- **Telemetry & Headers:** Exports 7 Prometheus metrics (`telconova_llm_requests_total`, `telconova_llm_tokens_total`, `telconova_llm_latency_seconds`, `telconova_llm_ttft_seconds`, `telconova_guardrail_events_total`, `telconova_routing_decisions_total`, `telconova_gateway_errors_total`), propagates `X-Request-ID` / `trace_id`, and returns `X-Routing-Tier`, `X-Routing-Reason`, and `X-Guardrail-Actions`.
 
 ---
 

@@ -51,3 +51,25 @@ flowchart LR
 - **Co-Located T4/L4 Footprint:** `0.50 + 0.35 = 0.85` GPU memory utilization fits both models simultaneously on a single 16 GB T4 or 24 GB L4 (`--dtype half --max-model-len 4096 --max-num-seqs 16`).
 - **Two Deployment Paths:** Persistent GCP GPU VM (`gcp/docker-compose.vllm.yml` + `gcp/Caddyfile` TLS & Bearer gate) or zero-setup Colab/Kaggle notebook (`notebooks/vllm_colab_kaggle_setup.ipynb`) with `cloudflared` HTTPS tunnels.
 - **No Silent Fallback (`config/litellm_config.yaml`):** `fallbacks: []`, `num_retries: 0`, and `callbacks: ["langfuse_otel"]` ensure strict tier separation and end-to-end OTEL trace capture.
+
+---
+
+## Slide 4: Policy Guardrails & Fail-Closed Routing (`gateway:8000`)
+
+```mermaid
+flowchart TD
+    Req["POST /v1/chat/completions\nBearer Key + Client Alias"] --> Auth{"Valid Key & Alias?"}
+    Auth -->|"No"| E401["HTTP 401 / 400"]
+    Auth -->|"Yes"| Sal{"Salary / Wages\nInquiry?"}
+    Sal -->|"Yes"| Block["HTTP 200 Policy Refusal\n0 LLM Calls | tier=blocked"]
+    Sal -->|"No"| PII["Ingress PII Redaction\nIBAN -> [IBAN], Luhn Card -> [CARD], Phone -> [PHONE]"]
+    PII --> Route{"Customer Data, Tools,\nPII, or telconova-trusted?"}
+    Route -->|"Yes"| Trusted["Dispatch to telconova-trusted"]
+    Route -->|"No (Clean General)"| External["Dispatch to telconova-external"]
+    Trusted -->|"5xx / Timeout"| F503["Fail-Closed HTTP 503\n(0 external fallback calls)"]
+    Trusted -->|"200"| Egress["Egress PII Scrub + Headers\nX-Routing-Tier / X-Guardrail-Actions"]
+    External -->|"200"| Egress
+```
+
+**Zero-PII Logging Guarantee:**
+- `ZeroPiiJsonFormatter` emits structured JSON with `request_id` (`contextvars`), `event_type`, `action`, `tier`, and `reason`—never raw prompts, phones, IBANs, or cards.
