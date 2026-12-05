@@ -21,6 +21,30 @@ flowchart LR
     GW -->|"PII-Scrubbed Traces\n(/api/public/ingestion)"| LF["Langfuse :3000"]
 ```
 
+### Why Two Gateways? (`gateway:8000` Policy Plane vs. `litellm:4000` Model Abstraction Plane)
+
+Separating the **Policy Gateway (`:8000`)** from **LiteLLM Proxy (`:4000`)** decouples **security and compliance policy** from **LLM provider abstraction**. LiteLLM's `config.yaml` is built to route requests based on a static `model` string (`telconova-trusted` vs. `telconova-external`) and manage upstream credentials, timeouts, and retries—it cannot natively inspect custom HTTP headers, scan `tool` role payloads, run Luhn card checksums, or guarantee zero-PII structured logging purely through YAML.
+
+Implementing TelcoNova's guardrails inside a single LiteLLM container would require mounting custom Python `CustomLogger` and `async_pre_call_hook` plugins into LiteLLM, introducing tighter coupling and harder debugging than a clean two-service split.
+
+| Requirement | Pure LiteLLM (`config.yaml` Only) | Policy Gateway (`:8000`) + LiteLLM (`:4000`) |
+| :--- | :--- | :--- |
+| **Content & Header Routing** | Routes only by `model` name in JSON body; ignores `X-Has-Customer-Data` headers or `tool` message history without custom Python hooks. | Inspects `X-Has-Customer-Data`, `tool` messages, and input PII flags dynamically, upgrading `telconova-auto` / `telconova-general` to `trusted` deterministically. |
+| **Luhn Card & Salary Block** | Built-in regex/Presidio guardrails lack custom Luhn checksum validation and domain-specific pre-LLM salary refusal responses. | Executes Luhn-validated `[CARD]`, `[IBAN]`, and `[PHONE]` masking plus pre-LLM salary refusal (`0` model calls) on both ingress and egress. |
+| **Zero-PII Log Hygiene** | LiteLLM's default debug logs and Postgres spend tables risk persisting raw prompts if a pre-call hook throws an exception. | `ZeroPiiJsonFormatter` scrubs all stdout/JSONL logs at the formatter level, and LiteLLM only ever receives already-masked text. |
+| **Fail-Closed Guarantee** | Misconfigured `fallbacks` or cached DB model state can accidentally spill traffic across tiers during an outage. | Enforces an explicit Python invariant (`trusted` failure $\rightarrow$ immediate `HTTP 503`, zero `external` fallback) with `store_model_in_db: false`. |
+| **Custom Governance Metrics** | Exposes generic LiteLLM proxy metrics rather than domain-specific routing reasons and guardrail rule breakdowns. | Exports exact low-cardinality metrics (`telconova_routing_decisions_total{tier, reason}`, `telconova_guardrail_events_total{event_type, action, direction}`). |
+
+#### Five Architectural Reasons This Split Wins in Production
+
+1. **Dynamic Tier Upgrade After Guardrail Inspection:** When a user sends a `telconova-auto` or `telconova-general` request containing a phone number or IBAN, the request is masked *first* and then re-routed from `external` to `trusted` cleanly in FastAPI ([gateway/routing.py](services/api/gateway/routing.py)) rather than fighting LiteLLM's internal router lifecycle.
+2. **Defense-in-Depth Against PII Leakage:** Because `gateway:8000` masks `[PHONE]`, `[IBAN]`, and `[CARD]` *before* forwarding the payload to `litellm:4000`, raw customer PII never enters LiteLLM's internal request state, error tracebacks, or Langfuse trace ingestion ([gateway/langfuse_client.py](services/api/gateway/langfuse_client.py)).
+3. **Independent Blast Radius & Hot-Reloading:** During Kaggle session restarts, `scripts/set_kaggle_urls.py` recreates **only** `litellm:4000` (`docker compose up -d --no-deps --force-recreate litellm`), leaving `gateway:8000`, its active Prometheus counters, and client connections uninterrupted.
+4. **Clean Unit & Fault-Injection Testing (`R7`):** Testing Luhn validation, salary blocks, and `HTTP 503` fail-closed behavior directly against `gateway:8000` verifies compliance invariants in milliseconds without mocking LiteLLM internals.
+5. **Proxy Vendor Independence:** Keeping governance in FastAPI means TelcoNova can later swap LiteLLM for another proxy or direct vLLM endpoints without rewriting any guardrail or audit rule.
+
+> **Trade-off Summary:** The split adds ~1–2 ms of localhost hop latency and one lightweight container in exchange for deterministic fail-closed residency enforcement, zero-PII isolation, and clean separation between security policy and model serving.
+
 ---
 
 ## Clean-Machine Setup (< 15 Minutes)
@@ -241,7 +265,7 @@ Initializes three isolated databases (`telconova`, `litellm`, `langfuse`) and se
 - Ingress and egress regex + Luhn redaction (`[PHONE]`, `[IBAN]`, `[CARD]`).
 - Zero-PII JSON logging (`ZeroPiiJsonFormatter` with `contextvars` `request_id`).
 - Session-locked PostgreSQL tool execution immune to prompt-injected `customer_id` overrides.
-- Pre-provisioned Grafana dashboard, Prometheus scraping, and headless Langfuse OTEL tracing.
+- Pre-provisioned Grafana dashboard, Prometheus scraping (Gateway + Kaggle vLLM `file_sd_configs`), and headless Langfuse v2 trace ingestion.
 
 ### Assumptions & Current Limits
 - **Non-streaming gateway responses:** `gateway:8000` sets `stream=False` when calling LiteLLM so full output PII redaction runs reliably before any token reaches the client (streaming SSE chunk-boundary redaction is left for future expansion).
