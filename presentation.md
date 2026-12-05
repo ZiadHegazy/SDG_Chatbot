@@ -54,7 +54,7 @@ flowchart TD
     Exec -->|"Parameterized psycopg SQL"| PG[("telconova DB")]
 ```
 
-- **Kaggle Dual-vLLM + Cloudflare Tunnels:** `Qwen2.5-3B-Instruct` (`8001`, Hermes tool parser) and `Qwen2.5-1.5B-Instruct` (`8002`) run via `vllm serve` in [notebooks/vllm_colab_kaggle_setup.ipynb](notebooks/vllm_colab_kaggle_setup.ipynb) (auto-splitting across Kaggle T4 x2 GPUs or co-locating at `0.50 + 0.35 = 0.85` VRAM on a single GPU).
+- **Kaggle Dual-vLLM + Cloudflare Tunnels:** `Qwen2.5-3B-Instruct` (`8001`, Hermes tool parser) and `Qwen2.5-1.5B-Instruct` (`8002`) run via `vllm serve` in [notebooks/kaggle_vllm_setupt.ipynb](notebooks/kaggle_vllm_setupt.ipynb) (auto-splitting across Kaggle T4 x2 GPUs or co-locating at `0.50 + 0.35 = 0.85` VRAM on a single GPU).
 - **Instant Tunnel Refresh:** Whenever Kaggle restarts, `python scripts/set_kaggle_urls.py` normalizes the two new Cloudflare URLs, updates `.env`, probes `/v1/models`, and hot-recreates only `litellm` (`store_model_in_db: false`).
 - **Session-Locked Tools:** Tool schemas never expose `customer_id`; `SessionLockedToolExecutor` enforces `WHERE customer_id = session.customer_id`.
 

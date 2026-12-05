@@ -73,7 +73,7 @@ Edit `.env` if you want to customize database/Langfuse/Grafana passwords. Never 
 
 ### Step 2: Launch Dual-vLLM on Kaggle (Primary Setup) & Paste Cloudflare URLs
 
-1. Open [notebooks/vllm_colab_kaggle_setup.ipynb](notebooks/vllm_colab_kaggle_setup.ipynb) in Kaggle (GPU **T4 x2** or **T4 / P100**) and run all cells—or run your two `vllm serve` commands + `cloudflared` tunnels on ports `8001` (`Qwen/Qwen2.5-3B-Instruct`) and `8002` (`Qwen/Qwen2.5-1.5B-Instruct`).
+1. Open [notebooks/kaggle_vllm_setupt.ipynb](notebooks/kaggle_vllm_setupt.ipynb) in Kaggle (GPU **T4 x2** or **T4 / P100**) and run all cells—or run your two `vllm serve` commands + `cloudflared` tunnels on ports `8001` (`Qwen/Qwen2.5-3B-Instruct`) and `8002` (`Qwen/Qwen2.5-1.5B-Instruct`).
 2. Whenever Kaggle starts (or restarts after timing out), refresh LiteLLM in **one step** using [scripts/set_kaggle_urls.py](scripts/set_kaggle_urls.py):
 
 ```bash
@@ -255,6 +255,88 @@ Initializes three isolated databases (`telconova`, `litellm`, `langfuse`) and se
 | `CUST-101` | Nadia Mansour | Postpaid Gold | 10% | `UNPAID` — \$68.50 | 2026-12-20 | \$15.00 | \$500.00 / \$68.50 |
 | `CUST-102` | Tariq Al-Harbi | Enterprise VIP | 15% | `PAID` — \$142.00 | 2026-12-25 | \$0.00 | \$1,500.00 / \$0.00 |
 | `CUST-103` | Sara El-Sayed | Prepaid Flex | 0% | `OVERDUE` — \$24.00 | 2026-12-10 | \$4.25 | \$100.00 / \$24.00 |
+
+---
+
+## Repository Map & Module Responsibilities (Study & Customization Guide)
+
+Use this map to understand how requests flow through the codebase and exactly where to go when customizing any behavior.
+
+### Quick Customization Cheat Sheet
+
+| If You Want to Change... | Go To | Key Symbols / Sections |
+| :--- | :--- | :--- |
+| **PII regexes or Luhn card validation** | `services/api/shared/pii.py` | `_IBAN_PATTERN`, `_CARD_PATTERN`, `_PHONE_PATTERNS`, `luhn_check()`, `redact_pii()` |
+| **Blocked topics (e.g., add HR/legal blocks)** | `services/api/gateway/guardrails.py` | `_SALARY_PATTERN`, `is_salary_inquiry()`, `SALARY_REFUSAL_MESSAGE`, `scrub_messages()`, `scrub_completion_payload()` |
+| **Tier routing rules or allowed model aliases** | `services/api/gateway/routing.py` | `ALLOWED_CLIENT_ALIASES`, `RoutingDecision`, `resolve_routing()` |
+| **Gateway client API keys or timeouts** | `services/api/gateway/config.py` & `.env` | `GatewaySettings.parse_client_keys()`, `gateway_request_timeout_seconds` |
+| **Zero-PII log fields or JSONL output** | `services/api/shared/logging.py` | `_ALLOWED_EXTRA_KEYS`, `ZeroPiiJsonFormatter`, `get_logger()` |
+| **Gateway Prometheus metrics** | `services/api/gateway/metrics.py` | `LLM_REQUESTS_TOTAL`, `LLM_TOKENS_TOTAL`, `LLM_LATENCY_SECONDS`, `LLM_TTFT_SECONDS`, `GUARDRAIL_EVENTS_TOTAL`, `ROUTING_DECISIONS_TOTAL`, `GATEWAY_ERRORS_TOTAL` |
+| **Langfuse v2 trace payload / tags** | `services/api/gateway/langfuse_client.py` | `emit_langfuse_trace()` |
+| **Intent classification labels or fallback keywords** | `services/api/orchestrator/classifier.py` | `IntentRoute`, `CLASSIFIER_SYSTEM_PROMPT`, `parse_intent_route()`, `keyword_fallback_route()`, `classify_intent()` |
+| **Agent prompts, tool loop, or new specialist agents** | `services/api/orchestrator/graph.py` | `BILLING_SYSTEM_PROMPT`, `PLANS_SYSTEM_PROMPT`, `GENERAL_SYSTEM_PROMPT`, `OFF_TOPIC_REFUSAL`, `_run_tool_agent()`, `run_orchestrator_workflow()` |
+| **Tool schemas or session-locked execution** | `services/api/orchestrator/tools.py` | `BILLING_TOOLS`, `PLANS_TOOLS`, `SessionLockedToolExecutor` |
+| **PostgreSQL queries or plan quote pricing math** | `services/api/orchestrator/db.py` | `query_customer_bill()`, `query_customer_balance()`, `query_customer_credit_limit()`, `query_plan_quote()` |
+| **Demo customers, bills, or plan catalog data** | `db/init.sql` | `customers`, `customer_accounts`, `bills`, `plan_catalog` |
+| **Upstream model aliases, timeouts, or retries** | `config/litellm_config.yaml` | `model_list`, `litellm_settings`, `router_settings`, `general_settings` |
+| **Streamlit UI presets, layout, or Debug Logs page** | `services/ui/app.py` | `DEMO_PRESETS`, `render_debug_panel()`, `render_chat_page()`, `render_debug_logs_page()` |
+| **Prometheus scrape intervals or Grafana panels** | `monitoring/prometheus/prometheus.yml` & `monitoring/grafana/dashboards/telconova_overview.json` | `scrape_configs`, `panels` |
+
+---
+
+### Detailed File-by-File Reference
+
+#### 1. Root & Serving Configuration
+- [`.env.example`](.env.example): Template of all environment variables (Kaggle tunnel URLs, vLLM API keys, Postgres, LiteLLM, Gateway, Langfuse, Grafana). Copy to `.env` before running.
+- [`.gitignore`](.gitignore): Keeps `.env`, `.venv/`, `__pycache__/`, and local data volumes out of Git.
+- [`Makefile`](Makefile): Shortcut targets (`up`, `down`, `update-urls`, `reload-litellm`, `test-leaks`, `test-live`, `demo-traffic`, `logs`).
+- [`docker-compose.yml`](docker-compose.yml): Orchestrates all 8 core services (`postgres`, `langfuse`, `litellm`, `gateway`, `orchestrator`, `ui`, `prometheus`, `grafana`), wires the shared `app_logs` JSONL volume, and defines the optional `local-gpu` profile (`vllm-trusted`, `vllm-external`).
+- [`docker-compose.test.yml`](docker-compose.test.yml): Compose overlay replacing live Kaggle backends with the deterministic `vllm-mock` container and `test-runner` for `make test-leaks`.
+- [`config/litellm_config.yaml`](config/litellm_config.yaml): Maps `telconova-trusted` $\rightarrow$ `TRUSTED_VLLM_URL` and `telconova-external` $\rightarrow$ `EXTERNAL_VLLM_URL` with `fallbacks: []`, `num_retries: 0`, `request_timeout: 120`, and `store_model_in_db: false` so tunnel reloads never read stale URLs from Postgres.
+- [`db/init.sql`](db/init.sql): Bootstraps three isolated PostgreSQL databases (`telconova`, `litellm`, `langfuse`), creates the 4 TelcoNova tables, and seeds 3 demo customers (`CUST-101`, `CUST-102`, `CUST-103`) and 3 catalog plans.
+- [`notebooks/kaggle_vllm_setupt.ipynb`](notebooks/kaggle_vllm_setupt.ipynb): Kaggle notebook that installs `vllm` + `cloudflared`, launches both `vllm serve` processes (`8001` & `8002`), opens HTTPS tunnels, and prints the ready-to-paste `set_kaggle_urls.py` command.
+- [`scripts/set_kaggle_urls.py`](scripts/set_kaggle_urls.py): Normalizes new Kaggle Cloudflare URLs (`normalize_v1_url()`), updates `.env` (`upsert_env_vars()`), syncs `monitoring/prometheus/targets/vllm_kaggle.json` (`update_prometheus_targets()`), probes `/v1/models` (`probe_vllm_models()`), and hot-recreates only `litellm` (`reload_litellm()`).
+- [`presentation.md`](presentation.md): 7-slide executive and technical deck with Mermaid diagrams, demo scenarios, R7 verification results, and KEDA autoscaling roadmap.
+
+#### 2. Shared API Core (`services/api/shared/`)
+- [`services/api/pyproject.toml`](services/api/pyproject.toml) & [`services/api/Dockerfile`](services/api/Dockerfile): Python 3.11 package definition and shared container image used by `gateway`, `orchestrator`, `vllm-mock`, and `test-runner`.
+- [`services/api/shared/pii.py`](services/api/shared/pii.py): Deterministic regex + Luhn checksum PII scrubber (`luhn_check()`, `redact_pii()`). Redacts ISO 13616 IBANs first (`[IBAN]`), Luhn-valid 13–19 digit cards second (`[CARD]`), and international/local phone numbers third (`[PHONE]`) without false-positiving on dates, amounts, or `CUST-101` IDs.
+- [`services/api/shared/logging.py`](services/api/shared/logging.py): `contextvars`-backed `request_id` tracker (`set_request_id()`, `get_request_id()`) and `ZeroPiiJsonFormatter` that scrubs any accidental PII in log messages/extras before emitting structured JSON to stdout and (when `TELCONOVA_LOG_FILE` is set) to the shared `.jsonl` volume.
+- [`services/api/shared/schemas.py`](services/api/shared/schemas.py): Pydantic models shared across services (`ChatMessage`, `ChatCompletionRequest`, `OrchestratorChatRequest`, `DebugMetadata`, `OrchestratorChatResponse`, `CustomerSummary`).
+
+#### 3. Policy & Guardrail Gateway (`services/api/gateway/`)
+- [`services/api/gateway/config.py`](services/api/gateway/config.py): `GatewaySettings` (loads `GATEWAY_CLIENT_KEYS`, `LITELLM_URL`, `LITELLM_MASTER_KEY`, `GATEWAY_REQUEST_TIMEOUT_SECONDS`, and Langfuse v2 credentials).
+- [`services/api/gateway/guardrails.py`](services/api/gateway/guardrails.py): Input salary-inquiry blocker (`is_salary_inquiry()`, `check_messages_for_salary_block()`) and ingress/egress PII scrubbers (`scrub_messages()`, `scrub_completion_payload()`).
+- [`services/api/gateway/routing.py`](services/api/gateway/routing.py): Pure deterministic routing engine (`resolve_routing()`). Rejects raw model names (`ALLOWED_CLIENT_ALIASES` only) and routes `X-Has-Customer-Data: true`, `tool` messages/schemas, input PII detections, or `telconova-trusted` strictly to `trusted`; only clean general queries hit `external`.
+- [`services/api/gateway/metrics.py`](services/api/gateway/metrics.py): Defines the 7 Prometheus metrics exposed at `GET /metrics`.
+- [`services/api/gateway/langfuse_client.py`](services/api/gateway/langfuse_client.py): Non-blocking async trace emitter (`emit_langfuse_trace()`) sending scrubbed inputs/outputs, token usage, and routing metadata to Langfuse v2 `/api/public/ingestion`.
+- [`services/api/gateway/main.py`](services/api/gateway/main.py): FastAPI application exposing `POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, and `GET /metrics`. Enforces Bearer auth (`_authenticate_client()`), fail-closed `HTTP 503` on upstream errors/timeouts, and `X-Routing-Tier` / `X-Routing-Reason` / `X-Guardrail-Actions` headers.
+
+#### 4. Orchestrator & Session-Locked Tools (`services/api/orchestrator/`)
+- [`services/api/orchestrator/config.py`](services/api/orchestrator/config.py): `OrchestratorSettings` (`telconova_database_url`, `gateway_url`, `gateway_api_key`, `gateway_request_timeout_seconds`).
+- [`services/api/orchestrator/db.py`](services/api/orchestrator/db.py): Parameterized `psycopg` queries against `telconova` (`fetch_all_customers()`, `customer_exists()`, `query_customer_bill()`, `query_customer_balance()`, `query_customer_credit_limit()`, `query_plan_quote()`).
+- [`services/api/orchestrator/tools.py`](services/api/orchestrator/tools.py): Defines `BILLING_TOOLS` (`get_bill`, `get_balance`) and `PLANS_TOOLS` (`get_quote`, `get_credit_limit`)—schemas omit `customer_id` completely—and `SessionLockedToolExecutor`, which discards any LLM-injected `customer_id` and binds `session_customer_id`.
+- [`services/api/orchestrator/classifier.py`](services/api/orchestrator/classifier.py): Node 1 classifier (`classify_intent()`) calling `telconova-auto` with `X-Has-Customer-Data: false` and no DB records, validating `IntentRoute` JSON (`parse_intent_route()`), running a 1-step JSON repair if malformed, and falling back to `keyword_fallback_route()`.
+- [`services/api/orchestrator/graph.py`](services/api/orchestrator/graph.py): Unified state workflow (`run_orchestrator_workflow()`) dispatching `billing` $\rightarrow$ Billing Agent (`telconova-trusted`), `plans_limits` $\rightarrow$ Plans & Limits Agent (`telconova-trusted`), `general_telco` $\rightarrow$ General Agent (`telconova-general`), and `off_topic` $\rightarrow$ immediate refusal. Handles both OpenAI `tool_calls` and Hermes `<tool_call>` tags (`_extract_tool_calls()`).
+- [`services/api/orchestrator/main.py`](services/api/orchestrator/main.py): FastAPI application exposing `POST /api/chat`, `GET /api/customers`, and `GET /health`.
+
+#### 5. Streamlit UI (`services/ui/`)
+- [`services/ui/Dockerfile`](services/ui/Dockerfile): Builds the Streamlit `:8501` container.
+- [`services/ui/app.py`](services/ui/app.py): Multipage UI (`st.navigation`) with **Customer Assistant** (`render_chat_page()` — customer selector, 8 demo presets, per-message `X-Request-ID`, expandable `render_debug_panel()`) and **Debug Logs** (`render_debug_logs_page()`, `read_log_entries()` — reads `/var/log/telconova/*.jsonl` read-only with `request_id` search and service/level filters).
+
+#### 6. Monitoring (`monitoring/`)
+- [`monitoring/prometheus/prometheus.yml`](monitoring/prometheus/prometheus.yml): Configures `telconova-gateway` (`gateway:8000/metrics`) and HTTPS `kaggle-vllm` (`file_sd_configs`, `5s` refresh).
+- [`monitoring/prometheus/targets/vllm_kaggle.json`](monitoring/prometheus/targets/vllm_kaggle.json): Target JSON file watched by Prometheus and updated automatically by `scripts/set_kaggle_urls.py`.
+- [`monitoring/grafana/provisioning/datasources/prometheus.yml`](monitoring/grafana/provisioning/datasources/prometheus.yml): Auto-provisions the Prometheus datasource (`uid: prometheus`).
+- [`monitoring/grafana/provisioning/dashboards/dashboards.yml`](monitoring/grafana/provisioning/dashboards/dashboards.yml): Auto-loads dashboard JSON files every 15s.
+- [`monitoring/grafana/dashboards/telconova_overview.json`](monitoring/grafana/dashboards/telconova_overview.json): 16-entry dashboard combining the 7 Gateway Governance panels with the **Kaggle GPU & vLLM Engine Telemetry** row (8 vLLM V1 panels).
+
+#### 7. Automated Test Suite (`tests/`)
+- [`tests/conftest.py`](tests/conftest.py): Dual-role module—runs as the recording & fault-injectable dual-vLLM HTTP stub (`:8001` / `:8002`, `/__mock/reset`, `/__mock/fault`, `/__mock/calls`) in `docker-compose.test.yml` and provides `test_env` / `vllm_mock` pytest fixtures.
+- [`tests/test_guardrails.py`](tests/test_guardrails.py): 14 unit/integration tests covering Luhn checks, PII redaction, salary blocks, zero-PII log scrubbing, deterministic routing, fail-closed `503`, and Prometheus `/metrics`.
+- [`tests/test_orchestrator.py`](tests/test_orchestrator.py): 4 unit tests covering tool schema `customer_id` omission, `SessionLockedToolExecutor` injection immunity, classifier repair/fallback, and state-graph routing.
+- [`tests/test_leaks.py`](tests/test_leaks.py): 5 R7 end-to-end tests running against real Docker containers (`postgres`, `litellm`, `gateway`, `orchestrator`, `vllm-mock`) verifying input masking, `503` fail-closed isolation (`0` external fallback), `0`-call salary blocks, session locking, output masking, and zero-PII JSONL logs.
+- [`tests/test_e2e_live.py`](tests/test_e2e_live.py): Smoke tests (`make test-live`) targeting a live running stack backed by Kaggle/local vLLM instances.
 
 ---
 
