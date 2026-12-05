@@ -2,7 +2,27 @@
 
 **TelcoNova AI Gateway** is a governed, multi-tier LLMOps platform for a telecommunications customer assistant. It enforces zero-PII logging hygiene, deterministic fail-closed tier routing (`trusted` vs. `external`), session-locked PostgreSQL tool execution, and full observability via Prometheus, Grafana, and Langfuse.
 
-> **Build Status:** Phase 3 — FastAPI Policy & Guardrail Gateway (`gateway:8000`) implemented and unit-tested.
+> **Build Status:** Phase 4 — Orchestrator State Graph, Specialized Agents & Session-Locked Tools (`orchestrator:8080`) implemented and verified.
+
+---
+
+## Orchestrator & Session-Locked Tools (`services/api/orchestrator/`)
+
+The Orchestrator (`:8080`) exposes `POST /api/chat`, `GET /api/customers`, and `GET /health` using a unified state workflow:
+
+```mermaid
+flowchart LR
+    Chat["POST /api/chat"] --> N1["Node 1: Classifier\n(telconova-auto, no DB data)"]
+    N1 -->|"salary block"| Pol["Policy Refusal (0 LLM calls)"]
+    N1 -->|"billing"| BA["Billing Agent\n(telconova-trusted, X-Has-Customer-Data: true)\nget_bill(), get_balance()"]
+    N1 -->|"plans_limits"| PA["Plans & Limits Agent\n(telconova-trusted, X-Has-Customer-Data: true)\nget_quote(), get_credit_limit()"]
+    N1 -->|"general_telco"| GA["General Telco\n(telconova-general -> external)"]
+    N1 -->|"off_topic"| OT["Polite Refusal (0 extra calls)"]
+```
+
+- **Session-Locked SQL Tool Security:** Tool schemas (`BILLING_TOOLS`, `PLANS_TOOLS`) never include `customer_id`. `SessionLockedToolExecutor` discards any hallucinated arguments and binds the authenticated `session_customer_id` into parameterized `psycopg` queries.
+- **3B Reliability:** Node 1 uses Pydantic `IntentRoute` validation with a 1-step JSON repair pass and deterministic keyword fallback; tool agents handle both native `tool_calls` and Hermes `<tool_call>` payloads with deterministic tool fallback.
+- **Telemetry:** Returns `answer` plus `debug` metadata (`request_id`, `agent_chosen`, `tool_called`, `model_alias`, `tier_used`, `routing_reason`, `guardrail_actions`, `latency_ms`).
 
 ---
 
