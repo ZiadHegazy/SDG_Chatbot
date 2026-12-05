@@ -1,6 +1,8 @@
 [
   {
-    "targets": ["replace-with-trusted-tunnel.trycloudflare.com"],
+    "targets": [
+      "rocky-warned-sarah-diff.trycloudflare.com"
+    ],
     "labels": {
       "tier": "trusted",
       "model_alias": "telconova-trusted",
@@ -8,7 +10,9 @@
     }
   },
   {
-    "targets": ["replace-with-external-tunnel.trycloudflare.com"],
+    "targets": [
+      "related-burke-jackets-advertising.trycloudflare.com"
+    ],
     "labels": {
       "tier": "external",
       "model_alias": "telconova-external",
