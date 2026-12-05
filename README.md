@@ -347,7 +347,7 @@ $$
 Applying sustained blended throughput per L4 and a `3:1` output-to-input weight (prefix-cached prefill is ~3× cheaper than memory-bandwidth-bound autoregressive decode):
 
 $$
-\text{Cost}_{\text{req}} = \frac{\text{prompt\_tokens}}{10^6} \times R_{\text{in}}(\text{tier}) + \frac{\text{completion\_tokens}}{10^6} \times R_{\text{out}}(\text{tier})
+\text{Cost}_{\text{req}} = \frac{\text{prompt tokens}}{10^6} \times R_{\text{in}}(\text{tier}) + \frac{\text{completion tokens}}{10^6} \times R_{\text{out}}(\text{tier})
 $$
 
 | Routing Tier | Model | Input Rate ($R_{\text{in}}$ / 1M) | Output Rate ($R_{\text{out}}$ / 1M) | Cost Basis |
