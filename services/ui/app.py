@@ -42,7 +42,7 @@ def send_chat_message(
     orchestrator_url: str, customer_id: str, message: str, request_id: str
 ) -> tuple[int, dict[str, Any]]:
     """Send a chat turn to POST /api/chat with unique X-Request-ID."""
-    with httpx.Client(timeout=45.0) as client:
+    with httpx.Client(timeout=125.0) as client:
         resp = client.post(
             f"{orchestrator_url}/api/chat",
             headers={"X-Request-ID": request_id},
@@ -59,20 +59,26 @@ def render_debug_panel(debug: dict[str, Any]) -> None:
     """Render expandable governance & routing telemetry for an assistant message."""
     tier = debug.get("tier_used", "unknown")
     agent = debug.get("agent_chosen", "unknown")
+    tool_called = debug.get("tool_called") or "none"
     latency = debug.get("latency_ms", 0)
-    with st.expander(f"Governance Inspector — tier={tier} | agent={agent} | {latency} ms"):
-        col1, col2, col3, col4 = st.columns(4)
-        col1.metric("Tier Used", str(tier))
-        col2.metric("Agent Chosen", str(agent))
-        col3.metric("Tool Called", str(debug.get("tool_called") or "none"))
-        col4.metric("Latency (ms)", str(latency))
+    guardrail_actions = ", ".join(debug.get("guardrail_actions") or []) or "none"
 
-        st.markdown(
-            f"- **Request ID:** `{debug.get('request_id', '-')}`\n"
-            f"- **Model Alias:** `{debug.get('model_alias', '-')}`\n"
-            f"- **Routing Reason:** `{debug.get('routing_reason', '-')}`\n"
-            f"- **Guardrail Actions:** `{', '.join(debug.get('guardrail_actions') or []) or 'none'}`"
-        )
+    with st.expander(f"Governance Inspector — tier={tier} | agent={agent} | {latency} ms"):
+        col1, col2 = st.columns(2)
+        with col1:
+            st.markdown(
+                f"**Tier Used:** `{tier}`  \n"
+                f"**Agent Chosen:** `{agent}`  \n"
+                f"**Tool Called:** `{tool_called}`  \n"
+                f"**Latency:** `{latency} ms`"
+            )
+        with col2:
+            st.markdown(
+                f"**Model Alias:** `{debug.get('model_alias', '-')}`  \n"
+                f"**Routing Reason:** `{debug.get('routing_reason', '-')}`  \n"
+                f"**Guardrail Actions:** `{guardrail_actions}`  \n"
+                f"**Request ID:** `{debug.get('request_id', '-')}`"
+            )
 
 
 def main() -> None:
