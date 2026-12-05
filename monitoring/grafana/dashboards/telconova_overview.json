@@ -42,9 +42,38 @@
       "type": "barchart",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "barWidth": 0.6,
+        "colorByField": "Field",
+        "legend": { "displayMode": "hidden", "showLegend": false },
+        "orientation": "horizontal",
+        "showValue": "always",
+        "xField": "Field",
+        "xTickLabelRotation": 0
+      },
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "includeTimeField": false,
+            "mode": "seriesToRows",
+            "reducers": ["lastNotNull"]
+          }
+        }
+      ],
       "targets": [
         {
           "expr": "sum by (tier, reason) (telconova_routing_decisions_total)",
+          "instant": true,
+          "range": false,
           "legendFormat": "{{tier}}: {{reason}}",
           "refId": "A"
         }
@@ -56,9 +85,38 @@
       "type": "barchart",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "barWidth": 0.6,
+        "colorByField": "Field",
+        "legend": { "displayMode": "hidden", "showLegend": false },
+        "orientation": "horizontal",
+        "showValue": "always",
+        "xField": "Field",
+        "xTickLabelRotation": 0
+      },
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "includeTimeField": false,
+            "mode": "seriesToRows",
+            "reducers": ["lastNotNull"]
+          }
+        }
+      ],
       "targets": [
         {
           "expr": "sum by (event_type, action, direction) (telconova_guardrail_events_total)",
+          "instant": true,
+          "range": false,
           "legendFormat": "{{direction}} {{event_type}} ({{action}})",
           "refId": "A"
         }
@@ -105,12 +163,41 @@
     {
       "id": 7,
       "title": "Gateway Errors by Tier & Type",
-      "type": "timeseries",
+      "type": "barchart",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 8, "x": 16, "y": 16 },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "barWidth": 0.6,
+        "colorByField": "Field",
+        "legend": { "displayMode": "hidden", "showLegend": false },
+        "orientation": "horizontal",
+        "showValue": "always",
+        "xField": "Field",
+        "xTickLabelRotation": 0
+      },
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "includeTimeField": false,
+            "mode": "seriesToRows",
+            "reducers": ["lastNotNull"]
+          }
+        }
+      ],
       "targets": [
         {
           "expr": "sum by (tier, error_type) (telconova_gateway_errors_total)",
+          "instant": true,
+          "range": false,
           "legendFormat": "{{tier}}: {{error_type}}",
           "refId": "A"
         }
