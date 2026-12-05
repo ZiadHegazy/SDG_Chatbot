@@ -1,0 +1,151 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-external
+  namespace: telconova
+  labels:
+    app: vllm-external
+    tier: external
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vllm-external
+      tier: external
+  template:
+    metadata:
+      labels:
+        app: vllm-external
+        tier: external
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8002"
+        prometheus.io/path: "/metrics"
+    spec:
+      nodeSelector:
+        gpu-tier: external
+      tolerations:
+        - key: gpu-tier
+          operator: Equal
+          value: external
+          effect: NoSchedule
+        - key: cloud.google.com/gke-spot
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:latest
+          args:
+            - --model
+            - Qwen/Qwen2.5-1.5B-Instruct
+            - --port
+            - "8002"
+            - --dtype
+            - half
+            - --gpu-memory-utilization
+            - "0.85"
+            - --max-model-len
+            - "4096"
+            - --api-key
+            - $(VLLM_EXTERNAL_KEY)
+          ports:
+            - name: http
+              containerPort: 8002
+          env:
+            - name: HF_HOME
+              value: /models/huggingface
+            - name: HF_HUB_OFFLINE
+              value: "1"
+            - name: VLLM_EXTERNAL_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: telconova-secrets
+                  key: VLLM_EXTERNAL_KEY
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "4"
+              memory: "16Gi"
+              nvidia.com/gpu: 1
+            limits:
+              cpu: "8"
+              memory: "24Gi"
+              nvidia.com/gpu: 1
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8002
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8002
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8002
+            periodSeconds: 20
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: hf-models
+              mountPath: /models/huggingface
+              readOnly: true
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: hf-models
+          persistentVolumeClaim:
+            claimName: hf-models-rox-pvc
+            readOnly: true
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 4Gi
+---
+# Zero-trust isolation: vllm-external accepts traffic only from litellm / EPP and cannot reach postgres
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vllm-external-isolation-policy
+  namespace: telconova
+spec:
+  podSelector:
+    matchLabels:
+      app: vllm-external
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: litellm
+        - podSelector:
+            matchLabels:
+              app: vllm-external-epp
+      ports:
+        - protocol: TCP
+          port: 8002
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

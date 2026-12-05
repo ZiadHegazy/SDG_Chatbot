@@ -1,0 +1,35 @@
+# Headless Services (clusterIP: None) return every Ready pod IP via CoreDNS A records
+# so LiteLLM kubernetes_pod_discovery load-balances per request across KEDA replicas.
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm-trusted-headless
+  namespace: telconova
+  labels:
+    app: vllm-trusted
+    tier: trusted
+spec:
+  clusterIP: None
+  selector:
+    app: vllm-trusted
+  ports:
+    - name: http
+      port: 8001
+      targetPort: 8001
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm-external-headless
+  namespace: telconova
+  labels:
+    app: vllm-external
+    tier: external
+spec:
+  clusterIP: None
+  selector:
+    app: vllm-external
+  ports:
+    - name: http
+      port: 8002
+      targetPort: 8002

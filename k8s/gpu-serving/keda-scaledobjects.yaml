@@ -1,0 +1,70 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: vllm-trusted-scaler
+  namespace: telconova
+spec:
+  scaleTargetRef:
+    name: vllm-trusted
+  pollingInterval: 10
+  cooldownPeriod: 300
+  minReplicaCount: 1
+  maxReplicaCount: 4
+  fallback:
+    failureThreshold: 3
+    replicas: 2
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+        scaleDown:
+          stabilizationWindowSeconds: 300
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.telconova.svc.cluster.local:9090
+        metricName: vllm_trusted_requests_waiting
+        query: sum(vllm:num_requests_waiting{tier="trusted"})
+        threshold: "4"
+        activationThreshold: "1"
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.telconova.svc.cluster.local:9090
+        metricName: vllm_trusted_kv_cache_usage
+        query: sum(vllm:kv_cache_usage_perc{tier="trusted"})
+        threshold: "0.75"
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: vllm-external-scaler
+  namespace: telconova
+spec:
+  scaleTargetRef:
+    name: vllm-external
+  pollingInterval: 10
+  cooldownPeriod: 300
+  minReplicaCount: 0
+  maxReplicaCount: 6
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+        scaleDown:
+          stabilizationWindowSeconds: 300
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.telconova.svc.cluster.local:9090
+        metricName: vllm_external_requests_waiting
+        query: sum(vllm:num_requests_waiting{tier="external"})
+        threshold: "4"
+        activationThreshold: "1"
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.telconova.svc.cluster.local:9090
+        metricName: vllm_external_kv_cache_usage
+        query: sum(vllm:kv_cache_usage_perc{tier="external"})
+        threshold: "0.75"

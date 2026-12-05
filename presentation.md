@@ -126,19 +126,23 @@ flowchart LR
 
 ---
 
-## Slide 7: Automated R7 Verification & Kubernetes Production Roadmap
+## Slide 7: Production Roadmap & Kubernetes Bonus Architecture
 
-**Deterministic Fault-Injection Harness (`make test-leaks`):**
-- Spins up `vllm-mock` (`tests/conftest.py`), `postgres`, `litellm`, `gateway`, `orchestrator`, and `test-runner` via `docker-compose.test.yml`.
+```mermaid
+flowchart LR
+    subgraph K8S["Kubernetes Namespace: telconova (NetworkPolicy Isolated)"]
+        UI["ui :8501\n(Deployment)"] --> Orch["orchestrator :8080\n(Egress: gateway + pg only)"]
+        Orch --> PG[("postgres :5432\nStatefulSet + RWO PVC")]
+        Orch --> GW["gateway :8000\n(Zero-PII + Fail-Closed)"]
+        GW --> LLLM["litellm :4000\n(kubernetes_pod_discovery)"]
+        Prom["prometheus :9090"] --> KEDA["KEDA ScaledObjects\n(waiting & kv_cache)"]
+        KEDA -.->|"Scale 1..4 / 0..6"| VT
+    end
+    LLLM -->|"Local Overlay\n(kind/minikube)"| CF["Kaggle Cloudflare Tunnels"]
+    LLLM -->|"Prod GPU Overlay\nHeadless Svc / llm-d EPP"| VT["vllm-trusted / external\nInferencePool + ROX PVC"]
+```
 
-| Verification Suite | Scope | Verified Result |
-| :--- | :--- | :--- |
-| `tests/test_guardrails.py` | Luhn checks, IBAN/phone/card regex, salary block, zero-PII logger, gateway routing | **14 / 14 PASSED** |
-| `tests/test_orchestrator.py` | Tool schema isolation, injected `customer_id` immunity, JSON repair + fallback | **4 / 4 PASSED** |
-| `tests/test_leaks.py` | R7 E2E: input masking, trusted `503` fail-closed (`0` external fallback), salary `0`-call block, session lock, output PII redaction + zero-PII JSONL logs | **5 / 5 PASSED** |
-| **Total Automated Suite** | **Full Docker Compose R7 Run** | **23 / 23 PASSED (1.03s)** |
-
-**Kubernetes Production Roadmap:**
-- **KEDA Autoscaling on vLLM Metrics:** Scale `vllm-trusted` and `vllm-external` GPU deployments via KEDA `Prometheus` triggers on `vllm:num_requests_waiting > 2` and `vllm:kv_cache_usage_perc > 0.75`.
-- **Edge Security & Secrets:** Bind `customer_id` from verified JWT/OAuth2 claims at ingress, terminate TLS at the ingress/Cloudflare edge, and source credentials from an external secret manager.
-- **Live Verification:** Run `make test-live` (`tests/test_e2e_live.py`) against deployed GPU instances.
+- **Local `kind` / `minikube` Stack (`k8s/overlays/local-kaggle/`):** Runs all 8 core services on CPU (`StatefulSet` + stateless `Deployment`s, 3-tier probes, non-root `SecurityContext`, `NetworkPolicy`) connected to remote Kaggle tunnels via `make k8s-update-urls`.
+- **KEDA Autoscaling (`k8s/gpu-serving/keda-scaledobjects.yaml`):** Scales `vllm-trusted` (`1..4`, `fallback: 2`) and `vllm-external` (`0..6`) on Prometheus triggers `sum(vllm:num_requests_waiting)` and `sum(vllm:kv_cache_usage_perc)` (`0s` up / `300s` down).
+- **Multi-Replica L7 Inference Routing:** Supports both **Headless Service (`clusterIP: None`) + LiteLLM `kubernetes_pod_discovery`** (`x-litellm-session-id` affinity) and **Gateway API `InferencePool` (`llm-d` EPP)** (`failureMode: FailClose` for `trusted`).
+- **Verified R7 Suite (`make test-leaks`):** **23 / 23 PASSED (1.03s)** across [tests/test_guardrails.py](tests/test_guardrails.py) (14), [tests/test_orchestrator.py](tests/test_orchestrator.py) (4), and [tests/test_leaks.py](tests/test_leaks.py) (5).

@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+k8s/**/secrets.yaml
 
 # Python
 __pycache__/

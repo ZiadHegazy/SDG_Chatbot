@@ -1,0 +1,146 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: telconova-prometheus-config
+  namespace: telconova
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 5s
+      evaluation_interval: 5s
+
+    scrape_configs:
+      - job_name: "telconova-gateway"
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["gateway:8000"]
+
+      - job_name: "kaggle-vllm"
+        scheme: https
+        metrics_path: /metrics
+        scrape_timeout: 4s
+        file_sd_configs:
+          - files:
+              - /etc/prometheus/targets/vllm_kaggle.json
+            refresh_interval: 5s
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: telconova-prometheus-targets
+  namespace: telconova
+data:
+  vllm_kaggle.json: |
+    [
+      {
+        "targets": ["replace-with-trusted-tunnel.trycloudflare.com"],
+        "labels": {
+          "tier": "trusted",
+          "model_alias": "telconova-trusted",
+          "gpu": "kaggle-t4-0"
+        }
+      },
+      {
+        "targets": ["replace-with-external-tunnel.trycloudflare.com"],
+        "labels": {
+          "tier": "external",
+          "model_alias": "telconova-external",
+          "gpu": "kaggle-t4-1"
+        }
+      }
+    ]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: telconova
+  labels:
+    app: prometheus
+spec:
+  selector:
+    app: prometheus
+  ports:
+    - name: http
+      port: 9090
+      targetPort: 9090
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: telconova
+  labels:
+    app: prometheus
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      securityContext:
+        fsGroup: 65534
+      containers:
+        - name: prometheus
+          image: prom/prometheus:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+          ports:
+            - containerPort: 9090
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          startupProbe:
+            httpGet:
+              path: /-/healthy
+              port: 9090
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 9090
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: 9090
+            periodSeconds: 15
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: prom-config
+              mountPath: /etc/prometheus/prometheus.yml
+              subPath: prometheus.yml
+              readOnly: true
+            - name: prom-targets
+              mountPath: /etc/prometheus/targets
+              readOnly: true
+            - name: prom-data
+              mountPath: /prometheus
+      volumes:
+        - name: prom-config
+          configMap:
+            name: telconova-prometheus-config
+        - name: prom-targets
+          configMap:
+            name: telconova-prometheus-targets
+        - name: prom-data
+          emptyDir: {}

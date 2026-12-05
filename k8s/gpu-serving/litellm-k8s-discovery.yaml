@@ -1,0 +1,49 @@
+# Production LiteLLM ConfigMap using Kubernetes Headless Service pod discovery
+# and session-based KV-cache affinity across KEDA-scaled vLLM replicas.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: telconova-litellm-k8s-discovery
+  namespace: telconova
+data:
+  litellm_config.yaml: |
+    model_list:
+      - model_name: telconova-trusted
+        litellm_params:
+          model: openai/Qwen/Qwen2.5-3B-Instruct
+          api_base: http://vllm-trusted-headless.telconova.svc.cluster.local:8001/v1
+          api_key: os.environ/VLLM_TRUSTED_KEY
+          timeout: 120
+        model_info:
+          mode: chat
+          supports_function_calling: true
+
+      - model_name: telconova-external
+        litellm_params:
+          model: openai/Qwen/Qwen2.5-1.5B-Instruct
+          api_base: http://vllm-external-headless.telconova.svc.cluster.local:8002/v1
+          api_key: os.environ/VLLM_EXTERNAL_KEY
+          timeout: 120
+        model_info:
+          mode: chat
+          supports_function_calling: false
+
+    litellm_settings:
+      drop_params: true
+      num_retries: 0
+      fallbacks: []
+      request_timeout: 120
+
+    router_settings:
+      routing_strategy: simple-shuffle
+      kubernetes_pod_discovery: true
+      # Sticky KV-cache affinity using session/request header
+      session_affinity_header: x-litellm-session-id
+      num_retries: 0
+      allowed_fails: 0
+      cooldown_time: 0
+
+    general_settings:
+      master_key: os.environ/LITELLM_MASTER_KEY
+      database_url: os.environ/LITELLM_DATABASE_URL
+      store_model_in_db: false

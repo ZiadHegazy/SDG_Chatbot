@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: telconova
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - secrets.example.yaml
+  - network-policies.yaml
+  - postgres.yaml
+  - langfuse.yaml
+  - litellm.yaml
+  - gateway.yaml
+  - orchestrator.yaml
+  - ui.yaml
+  - prometheus.yaml
+  - grafana.yaml

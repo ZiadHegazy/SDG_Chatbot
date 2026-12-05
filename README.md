@@ -338,6 +338,52 @@ Use this map to understand how requests flow through the codebase and exactly wh
 - [`tests/test_leaks.py`](tests/test_leaks.py): 5 R7 end-to-end tests running against real Docker containers (`postgres`, `litellm`, `gateway`, `orchestrator`, `vllm-mock`) verifying input masking, `503` fail-closed isolation (`0` external fallback), `0`-call salary blocks, session locking, output masking, and zero-PII JSONL logs.
 - [`tests/test_e2e_live.py`](tests/test_e2e_live.py): Smoke tests (`make test-live`) targeting a live running stack backed by Kaggle/local vLLM instances.
 
+#### 8. Kubernetes & Production GPU Serving (`k8s/`)
+- [`k8s/base/`](k8s/base/kustomization.yaml): Hardened 8-service base manifests (`StatefulSet` for `postgres`, stateless `Deployment`s, 3-tier probes, CPU/RAM bounds, non-root `securityContext`, and zero-trust `NetworkPolicy` isolation).
+- [`k8s/overlays/local-kaggle/`](k8s/overlays/local-kaggle/kustomization.yaml): `kind` / `minikube` overlay with `imagePullPolicy: IfNotPresent` and right-sized laptop resource patches (`resource-patches.yaml`) routing to remote Kaggle Cloudflare tunnels.
+- [`k8s/gpu-serving/`](k8s/gpu-serving/kustomization.yaml): Production GPU manifests (`vllm-trusted.yaml`, `vllm-external.yaml`, `headless-services.yaml`, `litellm-k8s-discovery.yaml`, `keda-scaledobjects.yaml`, `llm-d-inference-pool.yaml`).
+
+---
+
+## Bonus: Local Kubernetes Deployment (`kind` / `minikube`) & Production GPU Manifests
+
+Using **Kustomize (`kubectl apply -k`)**, the `k8s/` directory splits cleanly into a **runnable local stack** connected to remote Kaggle vLLM tunnels (`k8s/overlays/local-kaggle/`) and **production GPU serving manifests** (`k8s/gpu-serving/`).
+
+### 1. Run Locally on `kind` or `minikube` (with Remote Kaggle vLLM)
+
+```bash
+# 1. Start a local kind cluster (skip if using minikube or an existing cluster)
+kind create cluster --name telconova
+
+# 2. Build local gateway/orchestrator/ui images and load them into the cluster
+make k8s-build
+
+# 3. Deploy the 8-service stack and wait for rollouts
+make k8s-up
+
+# 4. Sync your active Kaggle Cloudflare URLs into ConfigMaps & restart litellm
+make k8s-update-urls
+
+# 5. Forward UI (:8501), Gateway (:8000), Orchestrator (:8080), Grafana (:3001), Prometheus (:9090), Langfuse (:3000)
+make k8s-port-forward
+
+# Tear down when finished
+make k8s-down
+```
+
+### 2. Production Hardening Applied (`k8s/base/` & `k8s/overlays/local-kaggle/`)
+- **`StatefulSet` vs. Stateless `Deployment`s:** `postgres` runs as a `StatefulSet` with a `1Gi` `ReadWriteOnce` (`RWO`) `PersistentVolumeClaim` (`PGDATA` subpath), while `gateway`, `orchestrator`, `litellm`, `langfuse`, `ui`, `prometheus`, and `grafana` run as stateless `Deployment`s.
+- **3-Tier Health Probes:** Every workload defines `startupProbe`, `readinessProbe`, and `livenessProbe` (`pg_isready` for Postgres, `/health` for Gateway & Orchestrator, `/_stcore/health` for Streamlit, `/health/liveliness` for LiteLLM, `/api/public/health` for Langfuse).
+- **Resource `requests` & `limits`:** Explicit CPU and memory bounds on every container (`resource-patches.yaml` tunes the local overlay to fit comfortably on a developer laptop).
+- **Non-Root `SecurityContext`:** Every container enforces `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, and `capabilities.drop: ["ALL"]`.
+- **Zero-Trust `NetworkPolicy`:** `orchestrator-egress-policy` restricts `orchestrator` egress strictly to `gateway:8000`, `postgres:5432`, and CoreDNS (`53`), preventing any direct call to `litellm` or external endpoints.
+
+### 3. Production GPU Serving, KEDA, Pod Discovery & `llm-d` (`k8s/gpu-serving/`)
+- **GPU Scheduling & Isolation ([`vllm-trusted.yaml`](k8s/gpu-serving/vllm-trusted.yaml), [`vllm-external.yaml`](k8s/gpu-serving/vllm-external.yaml)):** Pins `nvidia.com/gpu: 1` (`requests == limits`), `16Gi`–`24Gi` host RAM, `4Gi` `Memory`-backed `/dev/shm`, `ReadOnlyMany` (`ROX`) `hf-models-rox-pvc`, tier `nodeSelector`/`tolerations` (including Spot toleration for `external`), and `vllm-external-isolation-policy` denying egress to `postgres`.
+- **KEDA Autoscaling ([`keda-scaledobjects.yaml`](k8s/gpu-serving/keda-scaledobjects.yaml)):** `ScaledObject`s (`vllm-trusted-scaler`: `1..4` replicas with `fallback.replicas: 2`; `vllm-external-scaler`: `0..6` replicas) scale on Prometheus `AverageValue` queries `sum(vllm:num_requests_waiting)` (`threshold: "4"`) and `sum(vllm:kv_cache_usage_perc)` (`threshold: "0.75"`) with `0s` scale-up / `300s` scale-down stabilization windows.
+- **LiteLLM Pod Discovery ([`headless-services.yaml`](k8s/gpu-serving/headless-services.yaml), [`litellm-k8s-discovery.yaml`](k8s/gpu-serving/litellm-k8s-discovery.yaml)):** `clusterIP: None` headless Services return all Ready pod IPs via CoreDNS `A` records so LiteLLM (`kubernetes_pod_discovery: true`) balances per request with `x-litellm-session-id` KV-cache affinity.
+- **Gateway API Inference Extension / `llm-d` ([`llm-d-inference-pool.yaml`](k8s/gpu-serving/llm-d-inference-pool.yaml)):** Defines `InferencePool` (`inference.networking.k8s.io/v1`) and `HTTPRoute` (`gateway.networking.k8s.io/v1`) routing through an `llm-d` Endpoint Picker (`EPP`, `:9002`) with `failureMode: FailClose` for `trusted` and `FailOpen` for `external`.
+
 ---
 
 ## Architectural Assumptions, Capabilities & Known Limits

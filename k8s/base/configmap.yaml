@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: telconova-config
+  namespace: telconova
+  labels:
+    app.kubernetes.io/part-of: telconova-ai-gateway
+data:
+  POSTGRES_USER: "telconova"
+  POSTGRES_DB: "postgres"
+  POSTGRES_PORT: "5432"
+  TRUSTED_VLLM_URL: "https://replace-with-trusted-tunnel.trycloudflare.com/v1"
+  EXTERNAL_VLLM_URL: "https://replace-with-external-tunnel.trycloudflare.com/v1"
+  LITELLM_URL: "http://litellm:4000"
+  GATEWAY_URL: "http://gateway:8000"
+  GATEWAY_REQUEST_TIMEOUT_SECONDS: "120"
+  ORCHESTRATOR_URL: "http://orchestrator:8080"
+  LANGFUSE_HOST: "http://langfuse:3000"
+  LANGFUSE_INIT_ORG_ID: "telconova-org"
+  LANGFUSE_INIT_ORG_NAME: "TelcoNova"
+  LANGFUSE_INIT_PROJECT_ID: "telconova-gateway"
+  LANGFUSE_INIT_PROJECT_NAME: "TelcoNova AI Gateway"
+  LANGFUSE_INIT_USER_EMAIL: "admin@telconova.local"
+  LANGFUSE_INIT_USER_NAME: "TelcoNova Admin"
+  NEXTAUTH_URL: "http://localhost:3000"
+  TELEMETRY_ENABLED: "false"
+  GRAFANA_ADMIN_USER: "admin"

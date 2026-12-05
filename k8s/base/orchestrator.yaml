@@ -1,0 +1,102 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: orchestrator
+  namespace: telconova
+  labels:
+    app: orchestrator
+spec:
+  selector:
+    app: orchestrator
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orchestrator
+  namespace: telconova
+  labels:
+    app: orchestrator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: orchestrator
+  template:
+    metadata:
+      labels:
+        app: orchestrator
+    spec:
+      securityContext:
+        fsGroup: 10001
+      containers:
+        - name: orchestrator
+          image: telconova-api:latest
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn", "orchestrator.main:app", "--host", "0.0.0.0", "--port", "8080"]
+          ports:
+            - containerPort: 8080
+          env:
+            - name: GATEWAY_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: telconova-config
+                  key: GATEWAY_URL
+            - name: GATEWAY_REQUEST_TIMEOUT_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: telconova-config
+                  key: GATEWAY_REQUEST_TIMEOUT_SECONDS
+            - name: TELCONOVA_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: telconova-secrets
+                  key: TELCONOVA_DATABASE_URL
+            - name: GATEWAY_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: telconova-secrets
+                  key: GATEWAY_API_KEY
+            - name: TELCONOVA_LOG_FILE
+              value: /var/log/telconova/orchestrator.jsonl
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "512Mi"
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 3
+            failureThreshold: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 15
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: logs
+              mountPath: /var/log/telconova
+      volumes:
+        - name: logs
+          emptyDir: {}

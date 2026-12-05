@@ -13,6 +13,7 @@ Usage (one-liner copy-pasted from Kaggle notebook output):
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import re
 import shutil
@@ -138,6 +139,50 @@ def update_prometheus_targets(
     return trusted_host, external_host
 
 
+def sync_kubernetes_urls(
+    trusted_url: str,
+    external_url: str,
+    trusted_key: str,
+    external_key: str,
+    namespace: str = "telconova",
+    targets_file: Path = PROM_TARGETS_PATH,
+) -> int:
+    """Patch Kubernetes ConfigMaps & Secret and rollout-restart litellm."""
+    targets_json = targets_file.read_text(encoding="utf-8")
+
+    cfg_patch = json.dumps(
+        {
+            "data": {
+                "TRUSTED_VLLM_URL": trusted_url,
+                "EXTERNAL_VLLM_URL": external_url,
+            }
+        }
+    )
+    prom_patch = json.dumps({"data": {"vllm_kaggle.json": targets_json}})
+    sec_patch = json.dumps(
+        {
+            "data": {
+                "VLLM_TRUSTED_KEY": base64.b64encode(trusted_key.encode("utf-8")).decode("ascii"),
+                "VLLM_EXTERNAL_KEY": base64.b64encode(external_key.encode("utf-8")).decode("ascii"),
+            }
+        }
+    )
+
+    commands = [
+        ["kubectl", "patch", "configmap", "telconova-config", "-n", namespace, "--type=merge", "-p", cfg_patch],
+        ["kubectl", "patch", "configmap", "telconova-prometheus-targets", "-n", namespace, "--type=merge", "-p", prom_patch],
+        ["kubectl", "patch", "secret", "telconova-secrets", "-n", namespace, "--type=merge", "-p", sec_patch],
+        ["kubectl", "rollout", "restart", "deployment/litellm", "-n", namespace],
+    ]
+    for cmd in commands:
+        print(f"Running: {' '.join(cmd[:6])} ...")
+        proc = subprocess.run(cmd, cwd=REPO_ROOT)
+        if proc.returncode != 0:
+            return proc.returncode
+    print(f"[OK] Synced Kaggle URLs & restarted deployment/litellm in namespace '{namespace}'")
+    return 0
+
+
 def reload_litellm() -> int:
     """Recreate only the litellm container so it picks up the new `.env` URLs."""
     cmd = ["docker", "compose", "up", "-d", "--no-deps", "--force-recreate", "litellm"]
@@ -156,6 +201,8 @@ def main() -> int:
     parser.add_argument("--external-key", help="Optional VLLM_EXTERNAL_KEY override")
     parser.add_argument("--skip-check", action="store_true", help="Skip /v1/models health probe")
     parser.add_argument("--no-reload", action="store_true", help="Only update .env; do not recreate litellm")
+    parser.add_argument("--k8s", action="store_true", help="Patch Kubernetes ConfigMaps/Secret & restart litellm")
+    parser.add_argument("--namespace", default="telconova", help="Kubernetes namespace (default: telconova)")
     args = parser.parse_args()
 
     trusted_raw = args.trusted or input("Paste TRUSTED Kaggle Cloudflare URL (port 8001): ")
@@ -184,13 +231,25 @@ def main() -> int:
 
     update_prometheus_targets(trusted_url, external_url)
 
+    t_key = read_env_value(ENV_PATH, "VLLM_TRUSTED_KEY", "EMPTY")
+    e_key = read_env_value(ENV_PATH, "VLLM_EXTERNAL_KEY", "EMPTY")
+
     if not args.skip_check:
-        t_key = read_env_value(ENV_PATH, "VLLM_TRUSTED_KEY", "EMPTY")
-        e_key = read_env_value(ENV_PATH, "VLLM_EXTERNAL_KEY", "EMPTY")
         probe_vllm_models("trusted", trusted_url, t_key)
         probe_vllm_models("external", external_url, e_key)
 
-    if not args.no_reload:
+    if args.k8s:
+        rc = sync_kubernetes_urls(
+            trusted_url=trusted_url,
+            external_url=external_url,
+            trusted_key=t_key,
+            external_key=e_key,
+            namespace=args.namespace,
+        )
+        if rc != 0:
+            print("Kubernetes sync failed. Ensure kubectl context is active.", file=sys.stderr)
+            return rc
+    elif not args.no_reload:
         rc = reload_litellm()
         if rc != 0:
             print("LiteLLM reload failed. Ensure Docker is running.", file=sys.stderr)
