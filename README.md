@@ -302,29 +302,53 @@ Even though development runs on Kaggle `GPU T4 x2` sandboxes, TelcoNova tracks r
 
 We model an owned **2× NVIDIA L4 24GB** enterprise inference node amortized linearly over **3 years** (`26,280 hours`):
 
-- **GPU CapEx ($C_{\text{GPUs}}$):** $2 \times \$3,500 = \$7,000$
-- **Host Server CapEx ($C_{\text{Host}}$):** $\$4,500$ (CPU, 128 GB ECC RAM, 2 TB NVMe, redundant PSU)
-- **Total Server CapEx ($C_{\text{CapEx}}$):** $\$11,500$ ($\mathbf{\$5,750\text{ per GPU}}$)
+- **GPU CapEx ($C_{\text{GPUs}}$):** $2 \times 3{,}500 = 7{,}000\text{ USD}$
+- **Host Server CapEx ($C_{\text{Host}}$):** $4{,}500\text{ USD}$ (CPU, 128 GB ECC RAM, 2 TB NVMe, redundant PSU)
+- **Total Server CapEx ($C_{\text{CapEx}}$):** $11{,}500\text{ USD}$ ($5{,}750\text{ USD/GPU}$)
 
 ### 2. Step-by-Step Cost Equations & Assumptions
 
-1. **Hourly Amortized CapEx per GPU ($C_{\text{CapEx/hr}}$):**
-   $$C_{\text{CapEx/hr}} = \frac{C_{\text{CapEx}} / N_{\text{GPUs}}}{T_{\text{years}} \times 8,760\text{ hr/yr}} = \frac{\$5,750}{26,280\text{ hr}} \approx \mathbf{\$0.2188\text{/GPU-hr}}$$
+#### A. Hourly Amortized CapEx per GPU ($C_{\text{CapEx/hr}}$)
 
-2. **Hourly Operational Expense per GPU ($C_{\text{OpEx/hr}}$):**
-   - **Power & Cooling ($C_{\text{Power}}$):** Each L4 (`72W` TDP) plus its half-share of host CPU/RAM/fans (`78W`) draws $P_{\text{IT}} = 0.15\text{ kW}$. At $\text{PUE} = 1.4$ and $\$0.12\text{/kWh}$:
-     $$C_{\text{Power}} = 0.15\text{ kW} \times 1.4 \times \$0.12\text{/kWh} = \$0.0252\text{/GPU-hr}$$
-   - **Hardware Maintenance, Support & Colocation ($C_{\text{Maint+Colo}}$):** `15%` annual CapEx support + rack/network allocation:
-     $$C_{\text{Maint+Colo}} = \frac{0.15 \times \$5,750}{8,760\text{ hr/yr}} + \$0.0350 = \$0.0985 + \$0.0350 = \$0.1335\text{/GPU-hr}$$
-   - **Total Hourly OpEx:** $C_{\text{OpEx/hr}} = \$0.0252 + \$0.1335 = \mathbf{\$0.1587\text{/GPU-hr}}$
+$$
+C_{\text{CapEx/hr}} = \frac{C_{\text{CapEx}} / N_{\text{GPUs}}}{T_{\text{years}} \times 8{,}760\text{ hr/yr}} = \frac{5{,}750\text{ USD}}{26{,}280\text{ hr}} \approx 0.2188\text{ USD/GPU-hr}
+$$
 
-3. **Duty-Cycle-Adjusted Effective Hourly Cost ($C_{\text{effective/hr}}$):**
-   Accounting for realistic production GPU utilization ($\eta = 65\%$):
-   $$C_{\text{effective/hr}} = \frac{C_{\text{CapEx/hr}} + C_{\text{OpEx/hr}}}{\eta} = \frac{\$0.2188 + \$0.1587}{0.65} = \$0.5808 \approx \mathbf{\$0.585\text{/effective GPU-hr}}$$
+#### B. Hourly Operational Expense per GPU ($C_{\text{OpEx/hr}}$)
 
-4. **Per-1M Token Pricing Schedule (`.env` / `GatewaySettings`):**
-   Applying sustained blended throughput per L4 and a `3:1` output-to-input weight (prefix-cached prefill is ~3× cheaper than memory-bandwidth-bound autoregressive decode):
-   $$\text{Cost}_{\text{req}} = \frac{\text{prompt\_tokens}}{10^6} \times R_{\text{in}}(\text{tier}) + \frac{\text{completion\_tokens}}{10^6} \times R_{\text{out}}(\text{tier})$$
+- **Power & Cooling ($C_{\text{Power}}$):** Each L4 (`72W` TDP) plus its half-share of host CPU/RAM/fans (`78W`) draws $P_{\text{IT}} = 0.15\text{ kW}$. At $\text{PUE} = 1.4$ and $E = 0.12\text{ USD/kWh}$:
+
+$$
+C_{\text{Power}} = P_{\text{IT}} \times \text{PUE} \times E = 0.15\text{ kW} \times 1.4 \times 0.12\text{ USD/kWh} = 0.0252\text{ USD/GPU-hr}
+$$
+
+- **Hardware Maintenance, Support & Colocation ($C_{\text{Maint+Colo}}$):** `15%` annual CapEx support + rack/network allocation:
+
+$$
+C_{\text{Maint+Colo}} = \frac{0.15 \times 5{,}750\text{ USD}}{8{,}760\text{ hr/yr}} + 0.0350\text{ USD} = 0.0985 + 0.0350 = 0.1335\text{ USD/GPU-hr}
+$$
+
+- **Total Hourly OpEx:**
+
+$$
+C_{\text{OpEx/hr}} = C_{\text{Power}} + C_{\text{Maint+Colo}} = 0.0252 + 0.1335 = 0.1587\text{ USD/GPU-hr}
+$$
+
+#### C. Duty-Cycle-Adjusted Effective Hourly Cost ($C_{\text{effective/hr}}$)
+
+Accounting for realistic production GPU utilization ($\eta = 0.65$, i.e., `65%`):
+
+$$
+C_{\text{effective/hr}} = \frac{C_{\text{CapEx/hr}} + C_{\text{OpEx/hr}}}{\eta} = \frac{0.2188 + 0.1587}{0.65} = 0.5808\text{ USD} \approx 0.585\text{ USD/effective GPU-hr}
+$$
+
+#### D. Per-1M Token Pricing Schedule (`.env` / `GatewaySettings`)
+
+Applying sustained blended throughput per L4 and a `3:1` output-to-input weight (prefix-cached prefill is ~3× cheaper than memory-bandwidth-bound autoregressive decode):
+
+$$
+\text{Cost}_{\text{req}} = \frac{\text{prompt\_tokens}}{10^6} \times R_{\text{in}}(\text{tier}) + \frac{\text{completion\_tokens}}{10^6} \times R_{\text{out}}(\text{tier})
+$$
 
 | Routing Tier | Model | Input Rate ($R_{\text{in}}$ / 1M) | Output Rate ($R_{\text{out}}$ / 1M) | Cost Basis |
 | :--- | :--- | :---: | :---: | :--- |
