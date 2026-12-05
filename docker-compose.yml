@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-telconova}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_postgres_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-telconova_db}
       POSTGRES_DB: ${POSTGRES_DB:-postgres}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
@@ -29,20 +29,20 @@ services:
       - "3000:3000"
     environment:
       HOSTNAME: "0.0.0.0"
-      DATABASE_URL: ${LANGFUSE_DATABASE_URL:-postgresql://telconova:change_me_postgres_password@postgres:5432/langfuse}
-      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-change_me_nextauth_secret_minimum_32_chars}
+      DATABASE_URL: ${LANGFUSE_DATABASE_URL:-postgresql://telconova:telconova_db@postgres:5432/langfuse}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-telconova_nextauth_secret_32chars_min}
       NEXTAUTH_URL: http://localhost:3000
-      SALT: ${LANGFUSE_SALT:-change_me_langfuse_salt_minimum_32_chars}
+      SALT: ${LANGFUSE_SALT:-telconova_langfuse_salt_32chars_min}
       TELEMETRY_ENABLED: "false"
       LANGFUSE_INIT_ORG_ID: ${LANGFUSE_INIT_ORG_ID:-telconova-org}
       LANGFUSE_INIT_ORG_NAME: ${LANGFUSE_INIT_ORG_NAME:-TelcoNova}
       LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_INIT_PROJECT_ID:-telconova-gateway}
       LANGFUSE_INIT_PROJECT_NAME: ${LANGFUSE_INIT_PROJECT_NAME:-TelcoNova AI Gateway}
-      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_INIT_PROJECT_PUBLIC_KEY:-pk-lf-telconova-change-me}
-      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_INIT_PROJECT_SECRET_KEY:-sk-lf-telconova-change-me}
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_INIT_PROJECT_PUBLIC_KEY:-pk-lf-telconova-gateway}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_INIT_PROJECT_SECRET_KEY:-sk-lf-telconova-gateway}
       LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:-admin@telconova.local}
       LANGFUSE_INIT_USER_NAME: ${LANGFUSE_INIT_USER_NAME:-TelcoNova Admin}
-      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:-change_me_langfuse_password}
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:-langfuse_pass}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/public/health >/dev/null || exit 1"]
       interval: 15s
@@ -63,8 +63,8 @@ services:
       - ./config/litellm_config.yaml:/app/config.yaml:ro
     command: ["--config", "/app/config.yaml", "--port", "4000", "--host", "0.0.0.0"]
     environment:
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-telconova-litellm-change-me}
-      LITELLM_DATABASE_URL: ${LITELLM_DATABASE_URL:-postgresql://telconova:change_me_postgres_password@postgres:5432/litellm}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-telconova-litellm-master}
+      LITELLM_DATABASE_URL: ${LITELLM_DATABASE_URL:-postgresql://telconova:telconova_db@postgres:5432/litellm}
       TRUSTED_VLLM_URL: ${TRUSTED_VLLM_URL:-http://vllm-trusted:8001/v1}
       VLLM_TRUSTED_KEY: ${VLLM_TRUSTED_KEY:-EMPTY}
       EXTERNAL_VLLM_URL: ${EXTERNAL_VLLM_URL:-http://vllm-external:8002/v1}
@@ -89,13 +89,13 @@ services:
     ports:
       - "8000:8000"
     environment:
-      GATEWAY_CLIENT_KEYS: ${GATEWAY_CLIENT_KEYS:-tn-ui-key-change-me:streamlit-ui,tn-eval-key-change-me:eval-client}
+      GATEWAY_CLIENT_KEYS: ${GATEWAY_CLIENT_KEYS:-tn-ui-client-key:streamlit-ui,tn-eval-client-key:eval-client}
       LITELLM_URL: ${LITELLM_URL:-http://litellm:4000}
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-telconova-litellm-change-me}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-telconova-litellm-master}
       GATEWAY_REQUEST_TIMEOUT_SECONDS: ${GATEWAY_REQUEST_TIMEOUT_SECONDS:-120}
       LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse:3000}
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-telconova-change-me}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-telconova-change-me}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-telconova-gateway}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-telconova-gateway}
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/health || exit 1"]
       interval: 10s
@@ -117,9 +117,9 @@ services:
     ports:
       - "8080:8080"
     environment:
-      TELCONOVA_DATABASE_URL: ${TELCONOVA_DATABASE_URL:-postgresql://telconova:change_me_postgres_password@postgres:5432/telconova}
+      TELCONOVA_DATABASE_URL: ${TELCONOVA_DATABASE_URL:-postgresql://telconova:telconova_db@postgres:5432/telconova}
       GATEWAY_URL: ${GATEWAY_URL:-http://gateway:8000}
-      GATEWAY_API_KEY: ${GATEWAY_API_KEY:-tn-ui-key-change-me}
+      GATEWAY_API_KEY: ${GATEWAY_API_KEY:-tn-ui-client-key}
       GATEWAY_REQUEST_TIMEOUT_SECONDS: ${GATEWAY_REQUEST_TIMEOUT_SECONDS:-120}
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
@@ -168,7 +168,7 @@ services:
       - "3001:3000"
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change_me_grafana_password}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-grafana_pass}
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
@@ -202,7 +202,7 @@ services:
       - --tool-call-parser
       - hermes
       - --api-key
-      - ${VLLM_TRUSTED_KEY:-change_me_vllm_trusted_key}
+      - ${VLLM_TRUSTED_KEY:-EMPTY}
     deploy:
       resources:
         reservations:
@@ -234,7 +234,7 @@ services:
       - --max-num-seqs
       - "16"
       - --api-key
-      - ${VLLM_EXTERNAL_KEY:-change_me_vllm_external_key}
+      - ${VLLM_EXTERNAL_KEY:-EMPTY}
     deploy:
       resources:
         reservations:

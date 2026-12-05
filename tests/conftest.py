@@ -239,7 +239,7 @@ def test_env() -> dict[str, str]:
         "gateway_url": os.environ.get("GATEWAY_URL", "http://gateway:8000").rstrip("/"),
         "orchestrator_url": os.environ.get("ORCHESTRATOR_URL", "http://orchestrator:8080").rstrip("/"),
         "mock_control_url": os.environ.get("VLLM_MOCK_CONTROL_URL", "http://vllm-mock:8001").rstrip("/"),
-        "gateway_api_key": os.environ.get("GATEWAY_API_KEY", "tn-ui-key-change-me"),
+        "gateway_api_key": os.environ.get("GATEWAY_API_KEY", "tn-ui-client-key"),
         "log_dir": os.environ.get("TELCONOVA_LOG_DIR", "/var/log/telconova"),
     }
 

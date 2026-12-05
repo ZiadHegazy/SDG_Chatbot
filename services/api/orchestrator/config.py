@@ -11,9 +11,9 @@ class OrchestratorSettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    telconova_database_url: str = "postgresql://telconova:change_me_postgres_password@postgres:5432/telconova"
+    telconova_database_url: str = "postgresql://telconova:telconova_db@postgres:5432/telconova"
     gateway_url: str = "http://gateway:8000"
-    gateway_api_key: str = "tn-ui-key-change-me"
+    gateway_api_key: str = "tn-ui-client-key"
     gateway_request_timeout_seconds: float = 120.0
     log_level: str = "INFO"
 

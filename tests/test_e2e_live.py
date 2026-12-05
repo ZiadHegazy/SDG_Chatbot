@@ -14,7 +14,7 @@ import pytest
 
 ORCHESTRATOR_URL = os.environ.get("ORCHESTRATOR_URL", "http://localhost:8080").rstrip("/")
 GATEWAY_URL = os.environ.get("GATEWAY_URL", "http://localhost:8000").rstrip("/")
-GATEWAY_API_KEY = os.environ.get("GATEWAY_API_KEY", "tn-ui-key-change-me")
+GATEWAY_API_KEY = os.environ.get("GATEWAY_API_KEY", "tn-ui-client-key")
 
 
 def _live_stack_ready() -> bool:

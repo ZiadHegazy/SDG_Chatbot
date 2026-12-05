@@ -33,7 +33,7 @@ services:
   gateway:
     environment:
       LITELLM_MASTER_KEY: sk-telconova-test-master
-      GATEWAY_CLIENT_KEYS: tn-ui-key-change-me:streamlit-ui,tn-eval-key-change-me:eval-client
+      GATEWAY_CLIENT_KEYS: tn-ui-client-key:streamlit-ui,tn-eval-client-key:eval-client
       TELCONOVA_LOG_FILE: /var/log/telconova/gateway.jsonl
       LANGFUSE_HOST: ""
     volumes:
@@ -41,7 +41,7 @@ services:
 
   orchestrator:
     environment:
-      GATEWAY_API_KEY: tn-ui-key-change-me
+      GATEWAY_API_KEY: tn-ui-client-key
       TELCONOVA_LOG_FILE: /var/log/telconova/orchestrator.jsonl
     volumes:
       - test_logs:/var/log/telconova
@@ -65,7 +65,7 @@ services:
       GATEWAY_URL: http://gateway:8000
       ORCHESTRATOR_URL: http://orchestrator:8080
       VLLM_MOCK_CONTROL_URL: http://vllm-mock:8001
-      GATEWAY_API_KEY: tn-ui-key-change-me
+      GATEWAY_API_KEY: tn-ui-client-key
       TELCONOVA_LOG_DIR: /var/log/telconova
     volumes:
       - ./tests:/app/tests:ro

@@ -12,9 +12,9 @@ class GatewaySettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    gateway_client_keys: str = "tn-ui-key-change-me:streamlit-ui,tn-eval-key-change-me:eval-client"
+    gateway_client_keys: str = "tn-ui-client-key:streamlit-ui,tn-eval-client-key:eval-client"
     litellm_url: str = "http://litellm:4000"
-    litellm_master_key: str = "sk-telconova-litellm-change-me"
+    litellm_master_key: str = "sk-telconova-litellm-master"
     gateway_request_timeout_seconds: float = 120.0
     log_level: str = "INFO"
     langfuse_host: str = ""

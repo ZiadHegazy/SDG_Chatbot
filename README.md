@@ -34,6 +34,17 @@ cp .env.example .env
 ```
 Edit `.env` if you want to customize database/Langfuse/Grafana passwords. Never commit `.env`.
 
+### Default Local Credentials Summary
+
+| Service | Username / Identity | Default Password / Key (`.env`) |
+| :--- | :--- | :--- |
+| **PostgreSQL (`telconova`, `litellm`, `langfuse`)** | `telconova` | `telconova_db` |
+| **Grafana (`http://localhost:3001`)** | `admin` | `grafana_pass` |
+| **Langfuse (`http://localhost:3000`)** | `admin@telconova.local` | `langfuse_pass` |
+| **Langfuse Project API Keys** | `telconova-gateway` | `pk-lf-telconova-gateway` / `sk-lf-telconova-gateway` |
+| **LiteLLM Proxy (`http://localhost:4000`)** | Master Key | `sk-telconova-litellm-master` |
+| **Gateway (`http://localhost:8000`)** | `streamlit-ui` / `eval-client` | `tn-ui-client-key` / `tn-eval-client-key` |
+
 ### Step 2: Launch Dual-vLLM on Kaggle (Primary Setup) & Paste Cloudflare URLs
 
 1. Open [notebooks/vllm_colab_kaggle_setup.ipynb](notebooks/vllm_colab_kaggle_setup.ipynb) in Kaggle (GPU **T4 x2** or **T4 / P100**) and run all cells—or run your two `vllm serve` commands + `cloudflared` tunnels on ports `8001` (`Qwen/Qwen2.5-3B-Instruct`) and `8002` (`Qwen/Qwen2.5-1.5B-Instruct`).
@@ -89,7 +100,7 @@ Before inspecting metrics or traces, generate at least a few requests (either vi
 1. **Open Grafana:** Go to **http://localhost:3001** in your browser.
 2. **Sign in** using `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` from your `.env` (defaults from `.env.example`):
    - **Username:** `admin`
-   - **Password:** `change_me_grafana_password`
+   - **Password:** `grafana_pass`
 3. **Open the Pre-Provisioned Dashboard:**
    - In the left sidebar, click **Dashboards** (grid icon).
    - Expand the **TelcoNova** folder and click **TelcoNova AI Gateway Overview**.
@@ -108,7 +119,7 @@ Before inspecting metrics or traces, generate at least a few requests (either vi
 1. **Open Langfuse:** Go to **http://localhost:3000** in your browser.
 2. **Sign in** using `LANGFUSE_INIT_USER_EMAIL` and `LANGFUSE_INIT_USER_PASSWORD` from your `.env` (defaults from `.env.example`):
    - **Email:** `admin@telconova.local`
-   - **Password:** `change_me_langfuse_password`
+   - **Password:** `langfuse_pass`
 3. **Select the Project:**
    - Click on the **TelcoNova** organization / **TelcoNova AI Gateway** project (pre-created automatically via `LANGFUSE_INIT_*`).
 4. **View Traces:**
