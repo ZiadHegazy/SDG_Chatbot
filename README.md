@@ -55,9 +55,7 @@ What `scripts/set_kaggle_urls.py` does automatically:
 - Probes `<url>/v1/models` on both tunnels to verify connectivity.
 - Recreates **only** the `litellm` container (`docker compose up -d --no-deps --force-recreate litellm`), so Postgres, Langfuse, Gateway, Orchestrator, UI, Prometheus, and Grafana stay running without interruption. (`store_model_in_db: false` in [config/litellm_config.yaml](config/litellm_config.yaml) ensures LiteLLM never caches stale tunnel URLs in Postgres.)
 
-> **Alternative Backends:**
-> - **Local NVIDIA GPU:** Set `TRUSTED_VLLM_URL=http://vllm-trusted:8001/v1` and `EXTERNAL_VLLM_URL=http://vllm-external:8002/v1` in `.env`, then run `docker compose --profile local-gpu up -d --build`.
-> - **Persistent VM (Optional):** See [gcp/docker-compose.vllm.yml](gcp/docker-compose.vllm.yml) and [gcp/Caddyfile](gcp/Caddyfile).
+> **Alternative Backend (Local NVIDIA GPU):** Set `TRUSTED_VLLM_URL=http://vllm-trusted:8001/v1` and `EXTERNAL_VLLM_URL=http://vllm-external:8002/v1` in `.env`, then run `docker compose --profile local-gpu up -d --build`.
 
 ### Step 3: Launch the Core Platform
 ```bash

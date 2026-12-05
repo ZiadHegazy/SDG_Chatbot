@@ -8,7 +8,7 @@ scrape_configs:
     static_configs:
       - targets: ["gateway:8000"]
 
-  # Optional: uncomment and set your GCP VM / tunnel targets to scrape vLLM engine metrics
+  # Optional: uncomment and set local-gpu or tunnel targets to scrape vLLM engine metrics
   # - job_name: "telconova-vllm"
   #   metrics_path: /metrics
   #   static_configs:

@@ -132,5 +132,5 @@ Every assistant turn renders an expandable **Governance Inspector** with its uni
 
 **Next Steps for Production Rollout:**
 - Bind `customer_id` from verified JWT/OAuth2 claims at the API ingress.
-- Enable TLS termination (`gcp/Caddyfile`) and set production secrets in a secret manager.
-- Run `make test-live` (`tests/test_e2e_live.py`) against deployed GCP vLLM instances.
+- Terminate TLS at the ingress / Cloudflare edge and set production secrets in a secret manager.
+- Run `make test-live` (`tests/test_e2e_live.py`) against live Kaggle/local vLLM instances.
