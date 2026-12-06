@@ -1,0 +1,87 @@
+name: TelcoNova CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-and-config-validation:
+    name: Unit Tests & Manifest Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: services/api/pyproject.toml
+
+      - name: Install API package, test runner, and CLI dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e "./services/api[test]" pyyaml httpx rich
+
+      - name: Python syntax compilation check
+        run: |
+          python -m py_compile \
+            scripts/load_test.py \
+            scripts/set_kaggle_urls.py \
+            services/ui/app.py \
+            tests/conftest.py
+
+      - name: Validate Grafana JSON and service YAML configs
+        run: |
+          python -m json.tool monitoring/grafana/dashboards/telconova_overview.json >/dev/null
+          python -c "import yaml; yaml.safe_load(open('config/litellm_config.yaml', encoding='utf-8')); yaml.safe_load(open('monitoring/prometheus/prometheus.yml', encoding='utf-8'))"
+
+      - name: Validate Docker Compose definitions
+        run: |
+          docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.test.yml config --quiet
+
+      - name: Validate Kubernetes Kustomize overlays
+        run: |
+          kubectl kustomize k8s/overlays/local-kaggle >/dev/null
+          kubectl kustomize k8s/gpu-serving >/dev/null
+
+      - name: Run fast unit and guardrail tests
+        run: pytest tests/test_guardrails.py tests/test_orchestrator.py -v
+
+  r7-container-e2e-leaks:
+    name: R7 Container E2E Leak & Fail-Closed Suite
+    runs-on: ubuntu-latest
+    needs: unit-and-config-validation
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start isolated test stack (vllm-mock, postgres, litellm, gateway, orchestrator)
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build --wait \
+            vllm-mock postgres litellm gateway orchestrator
+
+      - name: Run full R7 unit + E2E leak & log-hygiene suite
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm test-runner \
+            pytest tests/test_guardrails.py tests/test_orchestrator.py tests/test_leaks.py -v
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.test.yml logs --tail=100 \
+            vllm-mock postgres litellm gateway orchestrator
+
+      - name: Tear down test stack and volumes
+        if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.test.yml down -v

@@ -260,17 +260,29 @@ docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm test-ru
 docker compose -f docker-compose.yml -f docker-compose.test.yml down -v
 ```
 
-Verified `23/23` tests passing across:
-- `tests/test_guardrails.py` (14 tests): Luhn card checksum, IBAN/phone/card masking, salary refusal, zero-PII JSON logger scrubbing, routing rules, fail-closed `503`, and Prometheus metrics export.
-- `tests/test_orchestrator.py` (4 tests): Tool schemas never accept `customer_id`, `SessionLockedToolExecutor` ignores injected `customer_id`, classifier JSON repair + keyword fallback, state-graph routing.
+Verified tests across:
+- `tests/test_guardrails.py` (15 tests): Luhn card checksum, IBAN/phone/card masking, salary refusal, zero-PII JSON logger scrubbing, routing rules, fail-closed `503`, CapEx+OpEx cost math + Langfuse `usage` costs, and Prometheus `/metrics` export.
+- `tests/test_orchestrator.py` (4 tests): Tool schemas never accept `customer_id`, `SessionLockedToolExecutor` ignores injected `customer_id`, classifier JSON repair + keyword fallback, state-graph routing, and multi-hop `X-Estimated-Cost-USD` summation.
 - `tests/test_leaks.py` (5 R7 E2E tests): Input PII masked before reaching any model; customer/tool data never hits `external` even under `trusted` HTTP `503`; salary blocks execute `0` LLM calls; cross-customer prompt injection stays locked to `CUST-101`; output PII is masked before reaching the user and `gateway`/`orchestrator` JSONL logs contain zero raw PII or prompt text.
 
-### 2. Live End-to-End Smoke Tests (With Deployed vLLM)
+### 2. Continuous Integration (`.github/workflows/ci.yml`)
+Every `push` or `pull_request` across the repository (plus manual `workflow_dispatch`) automatically runs the **TelcoNova CI** pipeline with least-privilege `contents: read` permissions and concurrency cancellation:
+
+```mermaid
+flowchart LR
+    Trigger["Push / PR / Manual Trigger"] --> J1["Job 1: unit-and-config-validation\nPython 3.11 | py_compile | JSON & YAML\ndocker compose config | kubectl kustomize\npytest test_guardrails + test_orchestrator"]
+    J1 -->|"Passes"| J2["Job 2: r7-container-e2e-leaks\ndocker compose -f docker-compose.yml -f docker-compose.test.yml\nBoot vllm-mock + postgres + litellm + gateway + orchestrator\nRun full 24-test E2E suite in test-runner -> down -v"]
+```
+
+- **Job 1 (`unit-and-config-validation`):** Compiles Python scripts (`scripts/load_test.py`, `scripts/set_kaggle_urls.py`, `services/ui/app.py`, `tests/conftest.py`), validates Grafana JSON, LiteLLM/Prometheus YAML, `docker compose config`, and both `kubectl kustomize` targets (`local-kaggle` & `gpu-serving`), then executes the `19` unit/mock-integration tests without Docker.
+- **Job 2 (`r7-container-e2e-leaks`):** Spins up the isolated Compose test stack (`vllm-mock`, `postgres`, `litellm`, `gateway`, `orchestrator`), runs all `24` unit + R7 E2E leak/fail-closed/log-hygiene tests inside `test-runner`, captures logs on failure, and cleans up all volumes with `down -v`.
+
+### 3. Live End-to-End Smoke Tests (With Deployed vLLM)
 ```bash
 make test-live
 ```
 
-### 3. Stepped Load & Governance Benchmark (`scripts/load_test.py`)
+### 4. Stepped Load & Governance Benchmark (`scripts/load_test.py`)
 Runs a two-wave stepped profile (`4` warm-up requests, Wave 1 baseline `c=3, n=18`, Wave 2 burst `c=10, n=40`) across a realistic traffic mix (`35%` Billing, `25%` Plans, `25%` General, `10%` PII Masking, `5%` Salary Block) designed to exercise vLLM queue/KV-cache telemetry in Grafana without triggering Cloudflare Quick Tunnel `429` limits:
 
 ```bash
@@ -404,6 +416,7 @@ Use this map to understand how requests flow through the codebase and exactly wh
 ### Detailed File-by-File Reference
 
 #### 1. Root & Serving Configuration
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml): GitHub Actions CI pipeline running Python syntax checks, JSON/YAML/Compose/Kustomize validation, unit tests (`19` tests), and the full containerized R7 leak suite (`24` tests) automatically on every `push` or `pull_request`.
 - [`.env.example`](.env.example): Template of all environment variables (Kaggle tunnel URLs, vLLM API keys, Postgres, LiteLLM, Gateway, Langfuse, Grafana). Copy to `.env` before running.
 - [`.gitignore`](.gitignore): Keeps `.env`, `.venv/`, `__pycache__/`, and local data volumes out of Git.
 - [`Makefile`](Makefile): Shortcut targets (`up`, `down`, `update-urls`, `reload-litellm`, `test-leaks`, `test-live`, `demo-traffic`, `load-test`, `logs`, `k8s-*`).
