@@ -304,6 +304,12 @@ Both tiers run open-weight Qwen2.5 Instruct models ($\le 3\text{B}$ params) co-l
 | `trusted` | `Qwen/Qwen2.5-3B-Instruct` | `8001` | `--dtype half --gpu-memory-utilization 0.50 --max-model-len 4096 --max-num-seqs 16 --enable-auto-tool-choice --tool-call-parser hermes` — Accurate Hermes tool calling & JSON classification for Billing and Plans agents. |
 | `external` | `Qwen/Qwen2.5-1.5B-Instruct` | `8002` | `--dtype half --gpu-memory-utilization 0.35 --max-model-len 4096 --max-num-seqs 16` — Low-latency general telecom Q&A with zero customer data or tool access. |
 
+### Why `--enable-prefix-caching` and `--enable-chunked-prefill` Are Not Passed Explicitly
+
+- **Already Enabled by Default in vLLM V1:** Both [notebooks/kaggle_vllm_setupt.ipynb](notebooks/kaggle_vllm_setupt.ipynb) (`uv pip install vllm`) and our Docker/K8s manifests (`vllm/vllm-openai:latest`) run vLLM's **V1 engine** (verified by the live V1 metrics `vllm:prefix_cache_hits_total` and `vllm:prefix_cache_queries_total` in Grafana). In vLLM V1, **chunked prefill** is built directly into the scheduler and always active, and **Automatic Prefix Caching (APC)** is enabled by default (you would only pass `--no-enable-prefix-caching` to disable it). Repeated system prompts and tool schemas (`CLASSIFIER_SYSTEM_PROMPT`, `BILLING_SYSTEM_PROMPT`, `PLANS_SYSTEM_PROMPT`) therefore reuse KV-cache blocks out of the box.
+- **Why Custom `--max-num-batched-tokens` Tuning Is Unneeded Here:** Prompts are short, single-turn customer requests (`<= 4096` tokens via `--max-model-len 4096`), rather than large 8k–32k RAG documents that would otherwise require custom `--max-num-batched-tokens` bounds to protect decode inter-token latency (ITL). Keeping V1 defaults also keeps startup flags minimal on constrained `16 GB` Kaggle T4 GPUs (`--dtype half`, `0.50 + 0.35` VRAM co-location).
+- **When to Add Them Explicitly:** If pinning an older **vLLM V0** release (where both features defaulted to off) or expanding to long multi-turn RAG histories, add `--enable-prefix-caching` and tune `--max-num-batched-tokens` (e.g., `2048`) alongside `llm-d`'s `prefix-cache-scorer` in [`k8s/gpu-serving/llm-d-epp.yaml`](k8s/gpu-serving/llm-d-epp.yaml).
+
 ---
 
 ## FinOps & Amortized GPU Unit Economics (CapEx + OpEx)

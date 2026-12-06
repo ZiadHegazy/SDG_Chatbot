@@ -60,6 +60,7 @@ flowchart TD
 ```
 
 - **Kaggle Dual-vLLM + Cloudflare Tunnels:** `Qwen2.5-3B-Instruct` (`8001`, Hermes tool parser) and `Qwen2.5-1.5B-Instruct` (`8002`) run via `vllm serve` in [notebooks/kaggle_vllm_setupt.ipynb](notebooks/kaggle_vllm_setupt.ipynb) (auto-splitting across Kaggle T4 x2 GPUs or co-locating at `0.50 + 0.35 = 0.85` VRAM on a single GPU).
+- **vLLM V1 Defaults (Prefix Caching & Chunked Prefill On Out-of-the-Box):** Because the stack runs vLLM **V1** (`uv pip install vllm` / `vllm-openai:latest`), both **chunked prefill** and **automatic prefix caching** (`vllm:prefix_cache_hits_total`) are enabled by default without extra flags—reusing KV blocks across repeated system/tool prompts while keeping short (`<= 4096` token) T4 startup flags minimal.
 - **Amortized Production Unit Economics (`2× NVIDIA L4 24GB` Baseline):** Models \$11,500 server CapEx (3-yr linear amortization = `$0.2188/GPU-hr`) + PUE-1.4 power & maint OpEx (`$0.1587/GPU-hr`) at 65% duty cycle (`~$0.585/effective GPU-hr`) $\rightarrow$ `trusted` (`$0.12`/`$0.36` per 1M in/out tokens), `external` (`$0.06`/`$0.18`), `blocked`/`503` (`$0.00`).
 - **Instant Tunnel Refresh:** Whenever Kaggle restarts, `python scripts/set_kaggle_urls.py` normalizes the two new Cloudflare URLs, updates `.env`, probes `/v1/models`, and hot-recreates only `litellm` (`store_model_in_db: false`).
 - **Session-Locked Tools:** Tool schemas never expose `customer_id`; `SessionLockedToolExecutor` enforces `WHERE customer_id = session.customer_id`.
