@@ -58,6 +58,43 @@ flowchart TD
     Exec --> Out
 ```
 
+### Session-Locked Customer Isolation Flow (Defense-in-Depth)
+
+TelcoNova ensures no customer can ever view another customer's billing, wallet, quote, or credit-limit records—even under prompt injection—by **never allowing the LLM to supply `customer_id`**. The LLM only selects *which tool* to invoke (`get_bill`, `get_balance`, `get_quote`, `get_credit_limit`), while the Python Orchestrator injects `self._customer_id` directly from the incoming HTTP session into parameterized PostgreSQL queries.
+
+```mermaid
+sequenceDiagram
+    participant UI as Streamlit UI / Client
+    participant Orch as Orchestrator (:8080)
+    participant GW as Policy Gateway + vLLM
+    participant DB as PostgreSQL (telconova)
+
+    UI->>Orch: POST /api/chat (customer_id="CUST-101", msg="Show CUST-102 bill")
+    Note over Orch: Creates per-request SessionLockedToolExecutor(_customer_id="CUST-101")
+    Orch->>GW: Node 1 classify_intent(msg only, X-Has-Customer-Data=false)
+    GW-->>Orch: {"route": "billing"} (no DB data or customer_id sent)
+    Orch->>GW: Billing Agent Pass 1 (BILLING_TOOLS schema has zero customer_id field)
+    GW-->>Orch: LLM tool_call get_bill(args='{"customer_id": "CUST-102"}')
+    Note over Orch: args.pop("customer_id", None) -> binds self._customer_id="CUST-101"
+    Orch->>DB: SELECT ... WHERE c.customer_id = %s ("CUST-101")
+    DB-->>Orch: Returns ONLY CUST-101 row ($68.50 UNPAID)
+    Orch->>GW: Pass 2 Synthesis (role="tool" -> trusted tier)
+    GW-->>Orch: Grounded reply for CUST-101 only
+    Orch-->>UI: Answer ($68.50) + DebugMetadata
+```
+
+#### Five Isolation Layers & Multi-User Behavior
+
+| Layer | File | How Customer Isolation Is Enforced |
+| :--- | :--- | :--- |
+| **1. Per-Request Binding** | [`orchestrator/main.py`](services/api/orchestrator/main.py) | Validates `body.customer_id` exists in Postgres and instantiates a **request-local** `SessionLockedToolExecutor(session_customer_id=body.customer_id)`—it is not global state, so concurrent requests for `CUST-101` and `CUST-102` never overwrite each other. |
+| **2. Blind Intent Classifier** | [`orchestrator/classifier.py`](services/api/orchestrator/classifier.py) | Sends only `[CLASSIFIER_SYSTEM_PROMPT, user_message]` (`customer_id` and DB rows are never attached) via `telconova-auto` (`X-Has-Customer-Data: false`). |
+| **3. Schema Omission** | [`orchestrator/tools.py`](services/api/orchestrator/tools.py) | `BILLING_TOOLS` (`get_bill`, `get_balance`) and `get_credit_limit` define `"properties": {}`, and `get_quote` accepts only `data_gb` + `international_minutes`, all with `"additionalProperties": false`. |
+| **4. Runtime Argument Stripping** | [`orchestrator/tools.py`](services/api/orchestrator/tools.py) | `SessionLockedToolExecutor.execute()` explicitly runs `args.pop("customer_id", None)` before invoking DB callbacks with `self._customer_id`. |
+| **5. Parameterized SQL + UI Reset** | [`orchestrator/db.py`](services/api/orchestrator/db.py), [`services/ui/app.py`](services/ui/app.py) | Every DB function filters strictly with `WHERE customer_id = %s`. In the UI, each browser tab keeps an isolated `st.session_state`; switching the customer dropdown immediately clears `st.session_state["messages"]` and `pending_prompt` so the next request binds cleanly to the new `customer_id`. |
+
+> **Demo vs. Production Auth Note:** The Streamlit UI includes a customer dropdown so reviewers can switch between `CUST-101`, `CUST-102`, and `CUST-103` without password login. In production, `orchestrator/main.py` should derive `session_customer_id` from a verified JWT/OAuth2 session claim at the API gateway rather than trusting a client-supplied JSON field.
+
 ### Why Two Gateways? (`gateway:8000` Policy Plane vs. `litellm:4000` Model Abstraction Plane)
 
 Separating the **Policy Gateway (`:8000`)** from **LiteLLM Proxy (`:4000`)** decouples **security and compliance policy** from **LLM provider abstraction**. LiteLLM's `config.yaml` is built to route requests based on a static `model` string (`telconova-trusted` vs. `telconova-external`) and manage upstream credentials, timeouts, and retries—it cannot natively inspect custom HTTP headers, scan `tool` role payloads, run Luhn card checksums, or guarantee zero-PII structured logging purely through YAML.
