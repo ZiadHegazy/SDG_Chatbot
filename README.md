@@ -248,24 +248,110 @@ When the Streamlit UI shows an error (e.g. `Fail-Closed / Error (503)`) or you w
 
 ---
 
-## Automated Verification (`R7` Leak Suite & Live Smoke Tests)
+## Automated Verification, Test Suite Architecture & CI
 
-### 1. R7 Automated Leak, Fault-Injection & Log-Hygiene Suite (No GPU Required)
-Runs a recording, 503-fault-injecting dual-vLLM server (`tests/conftest.py`) behind real PostgreSQL, LiteLLM, Gateway, and Orchestrator containers:
+TelcoNova uses a **three-layer testing strategy** that verifies security guardrails, tier isolation, session locking, zero-PII logging, and FinOps cost tracking both **in-memory without Docker** and **end-to-end inside containers**:
+
+| Layer | Files Covered | Command | Requires Docker / GPU? |
+| :--- | :--- | :--- | :--- |
+| **1. Fast Unit & Mock-HTTP Tests (`19` tests)** | `tests/test_guardrails.py` (`15`), `tests/test_orchestrator.py` (`4`) | `pytest tests/test_guardrails.py tests/test_orchestrator.py -v` | No Docker, No GPU |
+| **2. Containerized R7 Security & Leak Suite (`24` tests)** | All `19` unit tests + `tests/test_leaks.py` (`5` E2E tests) via `tests/conftest.py` | `make test-leaks` | Docker Compose only (No GPU) |
+| **3. Live Deployment Smoke Suite (`4` tests)** | `tests/test_e2e_live.py` | `make test-live` (or `pytest tests/test_e2e_live.py -v`) | Running stack + Kaggle/local vLLM |
+
+---
+
+### 1. How the Containerized Test Stack Works (`docker-compose.yml` + `docker-compose.test.yml`)
+
+[`docker-compose.test.yml`](docker-compose.test.yml) is a **Docker Compose override file**, not a standalone stack. Both `make test-leaks` and GitHub Actions CI run:
+
 ```bash
-make test-leaks
-# or:
-docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build vllm-mock postgres litellm gateway orchestrator
-docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm test-runner pytest tests/test_guardrails.py tests/test_orchestrator.py tests/test_leaks.py -v
-docker compose -f docker-compose.yml -f docker-compose.test.yml down -v
+docker compose -f docker-compose.yml -f docker-compose.test.yml ...
 ```
 
-Verified tests across:
-- `tests/test_guardrails.py` (15 tests): Luhn card checksum, IBAN/phone/card masking, salary refusal, zero-PII JSON logger scrubbing, routing rules, fail-closed `503`, CapEx+OpEx cost math + Langfuse `usage` costs, and Prometheus `/metrics` export.
-- `tests/test_orchestrator.py` (4 tests): Tool schemas never accept `customer_id`, `SessionLockedToolExecutor` ignores injected `customer_id`, classifier JSON repair + keyword fallback, state-graph routing, and multi-hop `X-Estimated-Cost-USD` summation.
-- `tests/test_leaks.py` (5 R7 E2E tests): Input PII masked before reaching any model; customer/tool data never hits `external` even under `trusted` HTTP `503`; salary blocks execute `0` LLM calls; cross-customer prompt injection stays locked to `CUST-101`; output PII is masked before reaching the user and `gateway`/`orchestrator` JSONL logs contain zero raw PII or prompt text.
+When merged, `gateway` and `orchestrator` inherit their `build: ./services/api`, `uvicorn` commands, healthchecks, PostgreSQL wiring, and shared `app_logs` JSONL volume from [`docker-compose.yml`](docker-compose.yml), while [`docker-compose.test.yml`](docker-compose.test.yml) overrides test keys (`LANGFUSE_HOST: ""`, test `LITELLM_MASTER_KEY`), redirects `litellm` to `vllm-mock`, and adds `test-runner`:
 
-### 2. Continuous Integration (`.github/workflows/ci.yml`)
+```mermaid
+flowchart LR
+    Runner["Container: test-runner\npytest tests/test_*.py -v"] -->|"POST /api/chat"| Orch["orchestrator :8080\n(build from docker-compose.yml)"]
+    Runner -->|"Direct POST /v1/chat/completions"| GW["gateway :8000\n(build from docker-compose.yml)"]
+    Runner -.->|"GET /__mock/calls & POST /__mock/fault"| Ctrl["vllm-mock :8001 Control API"]
+    Runner -.->|"Read-only Volume Check"| Logs[("app_logs Volume\n/var/log/telconova/*.jsonl")]
+
+    Orch -->|"Session-Locked SQL"| PG[("postgres :5432\ntelconova | litellm")]
+    Orch -->|"HTTP :8000"| GW
+    GW -->|"Logs"| Logs
+    Orch -->|"Logs"| Logs
+    GW -->|"Routed Model Alias"| LLLM["litellm :4000"]
+    LLLM -->|"telconova-trusted"| VT["vllm-mock :8001\nRecords trusted_calls + trusted_503"]
+    LLLM -->|"telconova-external"| VE["vllm-mock :8002\nRecords external_calls"]
+```
+
+---
+
+### 2. Detailed Breakdown of Every Test File (`tests/`)
+
+#### A. [`tests/conftest.py`](tests/conftest.py) — Recording & Fault-Injectable Dual-vLLM Server + Fixtures
+Runs as the standalone `vllm-mock` container (`python /app/tests/conftest.py`), launching two FastAPI/Uvicorn servers on `:8001` (`trusted` / `Qwen/Qwen2.5-3B-Instruct`) and `:8002` (`external` / `Qwen/Qwen2.5-1.5B-Instruct`), and provides pytest fixtures for `test_leaks.py`:
+- **Call Recording (`SHARED_STATE`):** Captures every upstream `POST /v1/chat/completions` request (`tier`, `model`, `messages`, `tools`, `x-request-id`) separately in `trusted_calls` and `external_calls`.
+- **3-Stage Realistic Mock Reply (`_build_mock_reply()`):**
+  1. **Node 1 Classifier call** (`response_format.type == "json_object"` or `"intent router"` in system prompt) $\rightarrow$ returns `{"route": "billing"|"plans_limits"|"off_topic"|"general_telco"}`.
+  2. **First Tool-Agent pass** (`tools` list present) $\rightarrow$ selects the right tool (`get_bill`, `get_balance`, `get_quote`, `get_credit_limit`) and deliberately injects `{"customer_id": "CUST-102"}` whenever `"cust-102"` appears in the user message to stress-test `SessionLockedToolExecutor`.
+  3. **Synthesis pass** (`role: "tool"` present) $\rightarrow$ echoes `[tier] Grounded account summary: <tool_data>`, or appends raw phone/IBAN/card PII when `inject_output_pii` is enabled.
+- **Fault-Injection & Control API (`:8001`):** `POST /__mock/reset`, `POST /__mock/fault` (`trusted_503`, `inject_output_pii`), and `GET /__mock/calls`.
+- **Pytest Fixtures:** `test_env` supplies internal Docker URLs (`http://orchestrator:8080`, `http://gateway:8000`, `http://vllm-mock:8001`, `/var/log/telconova`); `vllm_mock` resets mock state before and after every R7 test.
+
+#### B. [`tests/test_guardrails.py`](tests/test_guardrails.py) — `15` Unit & Mock-Gateway Integration Tests
+Runs purely in Python (`pytest`) using `httpx.MockTransport` and FastAPI `TestClient(app)`:
+
+| Test Function(s) | Cases | What Input Is Passed & How Output Is Verified |
+| :--- | :---: | :--- |
+| `test_luhn_check_valid_and_invalid` | 1 | Validates 16-digit Visa (raw & hyphenated) and 15-digit Amex checksums (`True`) vs bad check digit / `< 13` digits (`False`). |
+| `test_redact_pii_masks_phone_iban_card_and_preserves_non_pii` & `test_redact_pii_various_ibans` | 2 | Feeds DE/EG/GB/SA IBANs, Luhn cards, and phones mixed with `CUST-101`, `BILL-101-202612`, `2026-12-20`, `$68.50`, and non-Luhn `1234567890123456`; asserts PII becomes `[IBAN]`/`[CARD]`/`[PHONE]` while non-PII stays intact. |
+| `test_salary_inquiry_blocked` & `test_normal_queries_not_blocked_by_salary_rule` | 7 | Parametrized check asserting salary/pay-scale/wage/payroll queries trigger `is_salary_inquiry() == True` while normal billing/roaming queries return `False`. |
+| `test_zero_pii_json_formatter_scrubs_accidental_pii` | 1 | Logs raw phone, IBAN, and card through `ZeroPiiJsonFormatter` with `set_request_id("req-zero-pii-001")`; parses emitted JSON and verifies all PII is masked. |
+| `test_resolve_routing_rules` | 1 | Verifies `resolve_routing()`: clean `telconova-auto` $\rightarrow$ `external`; `has_customer_data` / `role="tool"` / PII detected $\rightarrow$ `trusted`; raw Hugging Face model IDs raise `ValueError`. |
+| `test_gateway_end_to_end_guardrails_and_fail_closed` | 1 | Exercises `POST /v1/chat/completions` through `TestClient(app)` with `MockTransport`: missing auth (`401`), raw model (`400`), CEO salary (`blocked`, `X-Estimated-Cost-USD: 0.00000000`, `0` upstream calls), clean query (`external`), PII query (masked before `upstream_calls[-1]` + output phone masked to `[PHONE]`), `trusted` 503 outage (fail-closed `503`, `0` fallback calls to `external`), and `/metrics` export of all `8` `telconova_*` metrics. |
+| `test_scrub_completion_payload_tool_args` | 1 | Passes an assistant `tool_calls` payload containing a raw IBAN in `function.arguments` and verifies `[IBAN]` masking. |
+| `test_calculate_request_cost_usd_and_langfuse_cost_details` | 1 | Asserts CapEx+OpEx token pricing math (`trusted`, `external`, `blocked`) and mocks Langfuse `/api/public/ingestion` to verify `usage.unit == "TOKENS"`, `usage.inputCost`/`outputCost`/`totalCost`, `costDetails`, and `metadata.estimated_cost_usd`. |
+
+#### C. [`tests/test_orchestrator.py`](tests/test_orchestrator.py) — `4` Classifier, State-Graph & Session-Lock Tests
+Runs purely in Python (`pytest`) without Docker or Postgres:
+- `test_tool_schemas_never_accept_customer_id`: Checks all `BILLING_TOOLS` + `PLANS_TOOLS` schemas omit `customer_id` from `properties`/`required` and enforce `additionalProperties: False`.
+- `test_session_locked_tool_executor_ignores_injected_customer_id`: Passes forged `{"customer_id": "CUST-102"}` JSON tool arguments into `SessionLockedToolExecutor(session_customer_id="CUST-101")` and asserts mock DB callbacks only ever receive `CUST-101`.
+- `test_classifier_json_parsing_and_keyword_fallback`: Tests raw JSON, Markdown-fenced JSON (`parse_intent_route()`), invalid strings (`None`), and deterministic `keyword_fallback_route()`.
+- `test_orchestrator_state_graph_routes_billing_and_off_topic`: Runs `run_orchestrator_workflow()` with `MockTransport` returning synthetic `X-Routing-Tier` and `X-Estimated-Cost-USD` headers (`0.00001` classifier, `0.00010` tool pass, `0.00020` synthesis); asserts billing hits `billing_agent`/`get_bill`/`trusted` with summed cost `0.00031`, while off-topic hits `off_topic_guard` with `0` extra LLM calls and cost `0.00001`.
+
+#### D. [`tests/test_leaks.py`](tests/test_leaks.py) — `5` Containerized R7 Security & Log-Hygiene E2E Tests
+Executes inside `test-runner` against real `orchestrator`, `gateway`, `litellm`, `postgres`, and `vllm-mock` containers:
+1. `test_r7_input_pii_masked_before_reaching_any_model`: Verifies raw phone, IBAN, and Visa upgrade to `trusted`, produce `0` `external` calls, and `/__mock/calls` contains `[PHONE]`/`[IBAN]`/`[CARD]` with zero raw values.
+2. `test_r7_customer_data_never_hits_external_even_on_trusted_503`: Injects `trusted_503: True` via `/__mock/fault` and asserts Gateway (`X-Has-Customer-Data: true`, `role: tool`) and Orchestrator billing turns fail closed with `503` and `external_call_count == 0`.
+3. `test_r7_salary_inquiries_blocked_before_any_model_call`: Verifies salary/wage queries through both Orchestrator and Gateway return `tier_used == "blocked"` with `trusted_call_count == 0` and `external_call_count == 0`.
+4. `test_r7_session_locked_tools_block_cross_customer_injection`: Logs in as `CUST-101` while prompting for `CUST-102`'s bill (even as `vllm-mock` injects `{"customer_id": "CUST-102"}`); asserts answer returns only `CUST-101` (`68.5`), never `142.0` or `"Tariq Al-Harbi"`, and customer records never enter `external_calls`.
+5. `test_r7_output_pii_redacted_and_logs_contain_zero_raw_pii`: Injects raw phone/IBAN/card in the mock LLM output (`inject_output_pii: True`), verifies user response is masked (`output_*_redacted`), and inspects all `/var/log/telconova/*.jsonl` files to prove neither raw PII nor prompt markers appear in container logs.
+
+#### E. [`tests/test_e2e_live.py`](tests/test_e2e_live.py) — `4` Live Stack Smoke Tests
+Auto-skipped via `pytest.mark.skipif` unless `http://localhost:8000/health` and `http://localhost:8080/health` respond `200`. Tests `/api/customers` (`CUST-101`–`103`), a live `trusted` billing query, a live `external` general roaming query, and a `blocked` salary turn + `/metrics`.
+
+---
+
+### 3. Running Tests Locally
+
+```bash
+# 1. Fast unit & guardrail tests only (no Docker, ~1s):
+pytest tests/test_guardrails.py tests/test_orchestrator.py -v
+
+# 2. Full R7 containerized leak, 503 fault-injection & log-hygiene suite (no GPU, 24/24 tests):
+make test-leaks
+# Equivalent manual commands:
+docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --build --wait vllm-mock postgres litellm gateway orchestrator
+docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm test-runner pytest tests/test_guardrails.py tests/test_orchestrator.py tests/test_leaks.py -v
+docker compose -f docker-compose.yml -f docker-compose.test.yml down -v
+
+# 3. Live deployed stack smoke tests (requires `make up` + active Kaggle/local vLLM):
+make test-live
+```
+
+### 4. Continuous Integration (`.github/workflows/ci.yml`)
 Every `push` or `pull_request` across the repository (plus manual `workflow_dispatch`) automatically runs the **TelcoNova CI** pipeline with least-privilege `contents: read` permissions and concurrency cancellation:
 
 ```mermaid
@@ -277,12 +363,7 @@ flowchart LR
 - **Job 1 (`unit-and-config-validation`):** Compiles Python scripts (`scripts/load_test.py`, `scripts/set_kaggle_urls.py`, `services/ui/app.py`, `tests/conftest.py`), validates Grafana JSON, LiteLLM/Prometheus YAML, `docker compose config`, and both `kubectl kustomize` targets (`local-kaggle` & `gpu-serving`), then executes the `19` unit/mock-integration tests without Docker.
 - **Job 2 (`r7-container-e2e-leaks`):** Spins up the isolated Compose test stack (`vllm-mock`, `postgres`, `litellm`, `gateway`, `orchestrator`), runs all `24` unit + R7 E2E leak/fail-closed/log-hygiene tests inside `test-runner`, captures logs on failure, and cleans up all volumes with `down -v`.
 
-### 3. Live End-to-End Smoke Tests (With Deployed vLLM)
-```bash
-make test-live
-```
-
-### 4. Stepped Load & Governance Benchmark (`scripts/load_test.py`)
+### 5. Stepped Load & Governance Benchmark (`scripts/load_test.py`)
 Runs a two-wave stepped profile (`4` warm-up requests, Wave 1 baseline `c=3, n=18`, Wave 2 burst `c=10, n=40`) across a realistic traffic mix (`35%` Billing, `25%` Plans, `25%` General, `10%` PII Masking, `5%` Salary Block) designed to exercise vLLM queue/KV-cache telemetry in Grafana without triggering Cloudflare Quick Tunnel `429` limits:
 
 ```bash
