@@ -388,19 +388,8 @@ docker compose -f docker-compose.yml -f docker-compose.test.yml down -v
 make test-live
 ```
 
-### 4. Continuous Integration (`.github/workflows/ci.yml`)
-Every `push` or `pull_request` across the repository (plus manual `workflow_dispatch`) automatically runs the **TelcoNova CI** pipeline with least-privilege `contents: read` permissions and concurrency cancellation:
 
-```mermaid
-flowchart LR
-    Trigger["Push / PR / Manual Trigger"] --> J1["Job 1: unit-and-config-validation\nPython 3.11 | py_compile | JSON & YAML\ndocker compose config | kubectl kustomize\npytest test_guardrails + test_orchestrator"]
-    J1 -->|"Passes"| J2["Job 2: r7-container-e2e-leaks\ndocker compose -f docker-compose.yml -f docker-compose.test.yml\nBoot vllm-mock + postgres + litellm + gateway + orchestrator\nRun full 24-test E2E suite in test-runner -> down -v"]
-```
-
-- **Job 1 (`unit-and-config-validation`):** Compiles Python scripts (`scripts/load_test.py`, `scripts/set_kaggle_urls.py`, `services/ui/app.py`, `tests/conftest.py`), validates Grafana JSON, LiteLLM/Prometheus YAML, `docker compose config`, and both `kubectl kustomize` targets (`local-kaggle` & `gpu-serving`), then executes the `19` unit/mock-integration tests without Docker.
-- **Job 2 (`r7-container-e2e-leaks`):** Spins up the isolated Compose test stack (`vllm-mock`, `postgres`, `litellm`, `gateway`, `orchestrator`), runs all `24` unit + R7 E2E leak/fail-closed/log-hygiene tests inside `test-runner`, captures logs on failure, and cleans up all volumes with `down -v`.
-
-### 5. Stepped Load & Governance Benchmark (`scripts/load_test.py`)
+### 4. Stepped Load & Governance Benchmark (`scripts/load_test.py`)
 Runs a two-wave stepped profile (`4` warm-up requests, Wave 1 baseline `c=3, n=18`, Wave 2 burst `c=10, n=40`) across a realistic traffic mix (`35%` Billing, `25%` Plans, `25%` General, `10%` PII Masking, `5%` Salary Block) designed to exercise vLLM queue/KV-cache telemetry in Grafana without triggering Cloudflare Quick Tunnel `429` limits:
 
 ```bash
