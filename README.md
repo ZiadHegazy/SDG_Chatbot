@@ -389,6 +389,7 @@ make test-live
 ```
 
 
+
 ### 4. Stepped Load & Governance Benchmark (`scripts/load_test.py`)
 Runs a two-wave stepped profile (`4` warm-up requests, Wave 1 baseline `c=3, n=18`, Wave 2 burst `c=10, n=40`) across a realistic traffic mix (`35%` Billing, `25%` Plans, `25%` General, `10%` PII Masking, `5%` Salary Block) designed to exercise vLLM queue/KV-cache telemetry in Grafana without triggering Cloudflare Quick Tunnel `429` limits:
 
